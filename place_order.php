@@ -44,13 +44,26 @@ if (!is_array($data)) {
 
 /* ---------- Server-side product catalogue (source of truth for prices) ---------- */
 $CATALOGUE = [
-    'lt-001' => ['name' => 'Katsa Upcycled Utility Jacket',   'price' => 1250],
-    'lt-002' => ['name' => 'Organic Linen Everyday Shirt',    'price' => 890],
-    'lt-003' => ['name' => 'Botanical Dyed Relaxed Trousers', 'price' => 1150],
-    'lt-004' => ['name' => 'Handcrafted Katsa Tote Bag',      'price' => 450],
-    'lt-005' => ['name' => 'Linen Wrap Midi Skirt',           'price' => 980],
-    'lt-006' => ['name' => 'Patchwork Bucket Hat',            'price' => 390],
+    'lt-001' => ['name' => 'Katsa Upcycled Button-Down Shirt', 'price' => 890.0],
+    'lt-002' => ['name' => 'Katsa Wide-Leg Statement Pants',   'price' => 1150.0],
 ];
+
+$pdo = get_db();
+try {
+    ensure_portal_tables($pdo);
+    $prodRows = $pdo->query('SELECT sku, name, price FROM products')->fetchAll();
+    if (!empty($prodRows)) {
+        $CATALOGUE = [];
+        foreach ($prodRows as $row) {
+            $CATALOGUE[(string)$row['sku']] = [
+                'name'  => (string)$row['name'],
+                'price' => (float)$row['price'],
+            ];
+        }
+    }
+} catch (Throwable $e) {
+    error_log('[Leafs & Thread] Product catalogue fallback used: ' . $e->getMessage());
+}
 $VALID_SIZES       = ['S', 'M', 'L', 'XL'];
 $SHIPPING_FEE      = 120;
 $FREE_SHIPPING_MIN = 2500;

@@ -17,8 +17,10 @@ Customers can browse garments, pick sizes, manage their cart, and place orders d
 ---
 
 ## Key Features
-- **No Login / Guest Checkout:** Frictionless ordering directly from the cart drawer.
-- **Product Catalog (KATSA & Essentials):** Responsive product grid with eco-fabric tags, size selectors (`S`, `M`, `L`, `XL`), and prices in Philippine Pesos (`₱`).
+- **Role-Selection Landing Page (`index.html`):** Visitors choose whether to continue as a **Customer** (straight to the storefront) or a **Manager** (to the Manager Log In / Sign Up portal).
+- **No Login / Guest Checkout (`shop.html`):** Frictionless ordering directly from the cart drawer for customers.
+- **Manager Authentication & Dashboard (`admin-auth.php`, `admin.php`):** Secure PHP session login & sign-up (`password_hash` / `password_verify` + CSRF protection) where managers can publish/remove products in the live storefront catalog and review customer orders.
+- **Product Catalog (KATSA & Essentials):** Responsive product grid synced with MySQL (`api_products.php`), with eco-fabric tags, size selectors (`S`, `M`, `L`, `XL`), and prices in Philippine Pesos (`₱`).
 - **Persistent Slide-Out Cart:** Add, remove, and adjust item quantities with automatic subtotal calculation saved in `localStorage`.
 - **Payment Methods:**
   - **Cash on Delivery (COD)**
@@ -51,12 +53,17 @@ Customers can browse garments, pick sizes, manage their cart, and place orders d
 Leafs-Thread_Website/
 ├── assets/
 │   └── logo.png          # Leafs & Thread transparent brand logo
-├── index.html            # Main storefront, cart drawer, and checkout modal
+├── index.html            # Role-selection landing page (Customer vs Manager)
+├── shop.html             # Customer storefront, cart drawer, and checkout modal
+├── admin-auth.php        # Manager Log In & Sign Up portal
+├── admin.php             # Protected Manager Dashboard (products & orders)
+├── admin-logout.php      # Manager session logout
+├── api_products.php      # JSON GET endpoint returning live products from MySQL
 ├── style.css             # Responsive styles and brand design tokens
-├── script.js             # Cart state, validation, and Fetch API checkout
-├── db.php                # .env loader and PDO MySQL connection
+├── script.js             # Cart state, live product fetch, validation, and checkout
+├── db.php                # .env loader, PDO connection, and schema bootstrap
 ├── place_order.php       # JSON POST endpoint for validating & saving orders
-├── database.sql          # MySQL schema (leafs_and_thread_db & orders table)
+├── database.sql          # MySQL schema (orders, admins, and products tables)
 ├── .env.example          # Environment configuration template
 ├── .env                  # Local environment secrets (ignored by Git)
 ├── .htaccess             # Blocks direct web access to .env and .sql files
@@ -67,19 +74,10 @@ Leafs-Thread_Website/
 
 ## Database Details
 - **Database Name:** `leafs_and_thread_db`
-- **Table:** `orders`
-- **Columns:**
-  - `id` (Primary Key, Auto Increment)
-  - `tracking_id` (Unique, e.g. `LT-48291`)
-  - `customer_name`
-  - `mobile_number`
-  - `delivery_address`
-  - `order_notes`
-  - `items_json` (JSON snapshot of ordered items, subtotal, and shipping)
-  - `total_amount` (`DECIMAL(10,2)`)
-  - `payment_method` (`COD` or `GCash`)
-  - `gcash_reference` (nullable, required for `GCash`)
-  - `created_at` (Timestamp)
+- **Tables:**
+  - `orders` — Customer orders (`tracking_id`, `customer_name`, `mobile_number`, `delivery_address`, `order_notes`, `items_json`, `total_amount`, `payment_method`, `gcash_reference`, `created_at`)
+  - `admins` — Registered manager accounts (`full_name`, `email`, `password_hash`, `role`, `created_at`)
+  - `products` — Live storefront catalog (`sku`, `name`, `price`, `tag`, `badge`, `art`, `description`, `created_at`)
 
 ---
 

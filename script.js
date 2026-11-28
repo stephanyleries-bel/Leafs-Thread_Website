@@ -68,61 +68,29 @@
       "</svg>",
   };
 
-  /* ---------- Product Catalogue ---------- */
-  const PRODUCTS = [
+  /* ---------- Product Catalogue (default fallback + live DB sync) ---------- */
+  let PRODUCTS = [
     {
       id: "lt-001",
-      name: "Katsa Upcycled Utility Jacket",
-      price: 1250,
+      name: "Katsa Upcycled Button-Down Shirt",
+      price: 890,
       tag: "Upcycled Katsa",
-      badge: "Bestseller",
-      art: "jacket",
-      desc: "A sturdy chore jacket pieced from reclaimed katsa flour sacks with patchwork pockets and hand-finished seams.",
+      badge: "Signature",
+      art: "shirt",
+      image_url: "assets/products/katsa-shirt-front.jpg",
+      back_image_url: "assets/products/katsa-shirt-back.jpg",
+      desc: "Crisp white short-sleeve collared button-down crafted from reclaimed katsa cotton, featuring aqua flour-sack sleeve accents, dark buttons, and our embroidered Leafs & Thread leaf patch.",
     },
     {
       id: "lt-002",
-      name: "Organic Linen Everyday Shirt",
-      price: 890,
-      tag: "Organic Linen",
-      badge: "New",
-      art: "shirt",
-      desc: "Breathable, softly washed organic linen with a relaxed fit and coconut-shell buttons — made for tropical days.",
-    },
-    {
-      id: "lt-003",
-      name: "Botanical Dyed Relaxed Trousers",
+      name: "Katsa Wide-Leg Statement Pants",
       price: 1150,
-      tag: "Plant-Dyed Cotton",
-      badge: "",
+      tag: "Reclaimed Flour Sack",
+      badge: "Bestseller",
       art: "trousers",
-      desc: "Wide-leg trousers hand-dyed with mahogany bark and turmeric for a warm, earthy tone that ages beautifully.",
-    },
-    {
-      id: "lt-004",
-      name: "Handcrafted Katsa Tote Bag",
-      price: 450,
-      tag: "Zero-Waste Offcuts",
-      badge: "Eco Pick",
-      art: "tote",
-      desc: "A roomy everyday tote stitched from leftover katsa panels — strong enough for market runs and laptops alike.",
-    },
-    {
-      id: "lt-005",
-      name: "Linen Wrap Midi Skirt",
-      price: 980,
-      tag: "Organic Linen",
-      badge: "",
-      art: "skirt",
-      desc: "A flattering wrap silhouette in moss-toned linen with an adjustable tie waist that fits every body.",
-    },
-    {
-      id: "lt-006",
-      name: "Patchwork Bucket Hat",
-      price: 390,
-      tag: "Deadstock Fabric",
-      badge: "Limited",
-      art: "hat",
-      desc: "Sun-ready bucket hat sewn from rescued deadstock scraps — no two patchwork patterns are ever alike.",
+      image_url: "assets/products/katsa-pants-front.jpg",
+      back_image_url: "assets/products/katsa-pants-back.jpg",
+      desc: "Relaxed wide-leg trousers with an easy elastic waistband and aqua pocket trim up front — turning around to reveal bold vintage Wellington Flour Mills katsa graphics across the back.",
     },
   ];
 
@@ -218,11 +186,17 @@
           "<span>" + s + "</span></label>"
       ).join("");
 
+      const mediaHTML = p.image_url
+        ? '<img class="product-photo" src="' + escapeHTML(p.image_url) + '" alt="' + escapeHTML(p.name) + '" data-front="' + escapeHTML(p.image_url) + '"' +
+          (p.back_image_url ? ' data-back="' + escapeHTML(p.back_image_url) + '"' : "") + ">" +
+          (p.back_image_url ? '<button type="button" class="view-toggle-btn" data-toggle-view="' + p.id + '">See Back View</button>' : "")
+        : (ART[p.art] || ART.shirt);
+
       return (
         '<article class="product-card" data-id="' + p.id + '">' +
-        '<div class="product-media">' +
+        '<div class="product-media' + (p.image_url ? " has-photo" : "") + '">' +
         (p.badge ? '<span class="product-badge">' + escapeHTML(p.badge) + "</span>" : "") +
-        ART[p.art] +
+        mediaHTML +
         "</div>" +
         '<div class="product-body">' +
         '<span class="eco-tag">' + escapeHTML(p.tag) + "</span>" +
@@ -255,9 +229,12 @@
     el.cartItems.innerHTML = cart
       .map((item, index) => {
         const p = findProduct(item.id);
+        const thumbHTML = p.image_url
+          ? '<img src="' + escapeHTML(p.image_url) + '" alt="' + escapeHTML(p.name) + '">'
+          : (ART[p.art] || ART.shirt);
         return (
           '<li class="cart-item">' +
-          '<div class="cart-thumb">' + ART[p.art] + "</div>" +
+          '<div class="cart-thumb">' + thumbHTML + "</div>" +
           '<div class="cart-info">' +
           '<div class="cart-top">' +
           "<div>" +
@@ -696,8 +673,21 @@
 
   /* ---------- Event Wiring ---------- */
   function bindEvents() {
-    // Add to cart
+    // Product card interactions (Front/Back view toggle + Add to cart)
     el.productGrid.addEventListener("click", (e) => {
+      const toggleBtn = e.target.closest("[data-toggle-view]");
+      if (toggleBtn) {
+        const card = toggleBtn.closest(".product-card");
+        const img = $(".product-photo", card);
+        if (img && img.dataset.back) {
+          const showingBack = img.dataset.showing === "back";
+          img.src = showingBack ? img.dataset.front : img.dataset.back;
+          img.dataset.showing = showingBack ? "front" : "back";
+          toggleBtn.textContent = showingBack ? "See Back View" : "See Front View";
+        }
+        return;
+      }
+
       const btn = e.target.closest("[data-add]");
       if (!btn) return;
       const id = btn.getAttribute("data-add");
@@ -778,9 +768,26 @@
     });
   }
 
+  /* ---------- Load live products from MySQL ---------- */
+  async function loadProductsFromServer() {
+    if (window.location.protocol === "file:") return;
+    try {
+      const res = await fetch("api_products.php", { headers: { Accept: "application/json" } });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.success === true && Array.isArray(data.products) && data.products.length > 0) {
+        PRODUCTS = data.products;
+        cart = loadCart();
+      }
+    } catch (e) {
+      /* keep default fallback catalogue if offline */
+    }
+  }
+
   /* ---------- Init ---------- */
-  function init() {
+  async function init() {
     el.year.textContent = new Date().getFullYear();
+    await loadProductsFromServer();
     renderProducts();
     renderCart();
     buildQR();

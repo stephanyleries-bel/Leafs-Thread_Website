@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Leafs &amp; Thread — sustainable, affordable, and fashionable clothing handcrafted from upcycled zero-waste textiles and organic linen.">
+  <title>Leafs &amp; Thread | Woven by Nature, Made with Purpose</title>
+
+  <link rel="icon" type="image/png" href="assets/logo.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400;1,600&family=DM+Sans:wght@400;500&family=Roboto:wght@500;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ================= NAVBAR ================= -->
+  <header class="navbar" id="navbar">
+    <nav class="nav-container" aria-label="Main navigation">
+      <a href="#home" class="brand" aria-label="Leafs &amp; Thread home">
+        <img src="assets/logo.png" alt="Leafs &amp; Thread logo" class="brand-icon">
+        <span class="brand-lockup">
+          <span class="brand-text">Leafs <em>&amp;</em> Thread</span>
+          <span class="brand-sub">Sustainable Apparel</span>
+        </span>
+      </a>
+
+      <button class="nav-toggle" id="navToggle" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="navLinks">
+        <span></span><span></span><span></span>
+      </button>
+
+      <ul class="nav-links" id="navLinks">
+        <li><a href="#home" class="nav-link">Home</a></li>
+        <li><a href="#shop" class="nav-link">Shop</a></li>
+        <li><a href="#sustainability" class="nav-link">Sustainability</a></li>
+        <li><a href="#about" class="nav-link">About</a></li>
+        <li><a href="index.html" class="nav-link-portal">Switch Role</a></li>
+      </ul>
+
+      <button class="btn-cart" id="cartButton" aria-label="Open cart" aria-controls="cartDrawer">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M6 7h12l-1.2 12.2a2 2 0 0 1-2 1.8H9.2a2 2 0 0 1-2-1.8L6 7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M9 9V6a3 3 0 0 1 6 0v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span>Cart (<span id="cartCount">0</span>)</span>
+      </button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- ================= HERO ================= -->
+    <section class="hero" id="home">
+      <div class="container">
+        <div class="hero-card">
+          <div class="hero-content">
+            <p class="eyebrow">New Season · KATSA Collection</p>
+            <h1 class="hero-title">Woven by Nature, <em>Made with Purpose.</em></h1>
+            <p class="hero-subtitle">A Sustainable, Affordable, and Fashionable.</p>
+            <p class="hero-description">Thoughtfully designed sustainable garments crafted for every lifestyle, body, and everyday moment, handcrafted from upcycled zero-waste textiles and organic linen.</p>
+
+            <a href="#shop" class="btn btn-primary">EXPLORE THE COLLECTION <span aria-hidden="true">-&gt;</span></a>
+
+            <ul class="hero-badges">
+              <li class="mini-badge">
+                <span class="badge-icon" aria-hidden="true">♻</span>
+                <span><strong>Zero-Waste</strong><small>100% Upcycled</small></span>
+              </li>
+              <li class="mini-badge">
+                <span class="badge-icon" aria-hidden="true">❦</span>
+                <span><strong>Organic Dye</strong><small>Botanical Tones</small></span>
+              </li>
+              <li class="mini-badge">
+                <span class="badge-icon" aria-hidden="true">✋</span>
+                <span><strong>Ethical</strong><small>Handcrafted</small></span>
+              </li>
+            </ul>
+          </div>
+
+          <aside class="hero-showcase" aria-label="Featured look">
+            <div class="showcase-card">
+              <div class="showcase-tag">Featured Reel — KATSA Capsule</div>
+              <div class="showcase-visual showcase-video-wrap">
+                <video class="hero-video" autoplay muted loop playsinline controls poster="assets/products/katsa-shirt-front.jpg">
+                  <source src="assets/media/commercial-1.mp4" type="video/mp4">
+                  Your browser does not support embedded videos.
+                </video>
+              </div>
+              <div class="showcase-info">
+                <p class="showcase-kicker">Built for Sustainability · Wear the Change</p>
+                <h2 class="showcase-title">The <em>Katsa</em> Signature Set</h2>
+                <p>Reclaimed Philippine flour-sack katsa cotton transformed into crisp, everyday streetwear — available as our Signature Button-Down Shirt and Wide-Leg Statement Pants.</p>
+                <div class="showcase-meta">
+                  <span class="eco-tag">Upcycled Katsa Cotton</span>
+                  <span class="showcase-price">From ₱890</span>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SHOP ================= -->
+    <section class="shop section" id="shop">
+      <div class="container">
+        <header class="section-header">
+          <p class="eyebrow">Shop the Collection</p>
+          <h2 class="section-title">KATSA <em>&amp;</em> Essentials</h2>
+          <p class="section-lead">Everyday pieces made from rescued fabric, organic linen, and plant-based dyes — priced for real life.</p>
+        </header>
+
+        <div class="product-grid product-grid-two" id="productGrid">
+          <!-- Product cards are rendered by script.js -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= CAMPAIGN FILMS ================= -->
+    <section class="film-section section" id="films">
+      <div class="container">
+        <header class="section-header">
+          <p class="eyebrow">See the Craft Up Close</p>
+          <h2 class="section-title">KATSA <em>In Motion</em></h2>
+          <p class="section-lead">Macro details of our woven reclaimed katsa fabric, embroidered leaf emblem, and vintage flour-sack prints.</p>
+        </header>
+
+        <div class="film-grid">
+          <article class="film-card">
+            <div class="film-video-wrap">
+              <video class="film-video" controls muted loop playsinline preload="metadata" poster="assets/products/katsa-shirt-front.jpg">
+                <source src="assets/media/commercial-1.mp4" type="video/mp4">
+              </video>
+            </div>
+            <div class="film-caption">
+              <span class="eco-tag">Commercial #01 · Upcycled Katsa</span>
+              <h3>Katsa Upcycled Button-Down Shirt</h3>
+              <p>Close-up of the woven texture, embroidered Leafs &amp; Thread chest patch, and aqua flour-sack sleeve accents.</p>
+            </div>
+          </article>
+
+          <article class="film-card">
+            <div class="film-video-wrap">
+              <video class="film-video" controls muted loop playsinline preload="metadata" poster="assets/products/katsa-pants-back.jpg">
+                <source src="assets/media/commercial-2.mp4" type="video/mp4">
+              </video>
+            </div>
+            <div class="film-caption">
+              <span class="eco-tag">Commercial #02 · Reclaimed Flour Sack</span>
+              <h3>Katsa Wide-Leg Statement Pants</h3>
+              <p>Sturdy gathered waistband and clean front silhouette transitioning to the iconic Wellington Flour Mills back print.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SUSTAINABILITY ================= -->
+    <section class="sustainability section" id="sustainability">
+      <div class="container">
+        <div class="voice-banner">
+          <div class="voice-left">
+            <div class="voice-pills" aria-hidden="true">
+              <span class="pill-green"></span>
+              <span class="pill-ochre"></span>
+              <span class="pill-green"></span>
+            </div>
+            <p class="voice-label">Leafs &amp; Thread · Brand Voice</p>
+            <div class="voice-words" aria-label="Versatile, Upcycled, Purposeful">
+              <span>VERSATILE,</span>
+              <span><em>UPCYCLED,</em></span>
+              <span>PURPOSEFUL</span>
+            </div>
+          </div>
+          <blockquote class="voice-statement">
+            <p>“We create professional clothing using responsible materials, ethical production, and timeless designs because a better future looks good on you.”</p>
+            <cite>— The Leafs &amp; Thread Promise</cite>
+          </blockquote>
+        </div>
+
+        <div class="pillars">
+          <article class="pillar">
+            <span class="pillar-number">01</span>
+            <h3>Responsible Materials</h3>
+            <p>We rescue katsa sacks, deadstock rolls, and garment offcuts, pairing them with certified organic linen.</p>
+          </article>
+          <article class="pillar">
+            <span class="pillar-number">02</span>
+            <h3>Ethical Production</h3>
+            <p>Every piece is cut and sewn by fairly paid local artisans in small-batch community workshops.</p>
+          </article>
+          <article class="pillar">
+            <span class="pillar-number">03</span>
+            <h3>Timeless Design</h3>
+            <p>Versatile silhouettes and botanical tones made to be worn, mended, and loved for years.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ABOUT ================= -->
+    <section class="about section" id="about">
+      <div class="container about-grid">
+        <div class="about-text">
+          <p class="eyebrow">Our Identity</p>
+          <h2 class="section-title">Rooted in craft, <em>stitched with care.</em></h2>
+          <p><strong>Who We Dress:</strong> Urban professionals, eco-conscious consumers, and modern minimalists looking for sustainable, everyday wardrobe essentials.</p>
+          <p><strong>Our Personality:</strong> Purpose-driven, authentic, professional, and earth-conscious — transforming upcycled katsa textiles and organic linen into timeless pieces made for real life.</p>
+          <p>No logins, no hassle — just honest clothing, delivered to your doorstep with Cash on Delivery or GCash.</p>
+        </div>
+        <ul class="about-stats">
+          <li><strong>12,400+</strong><span>Katsa sacks rescued</span></li>
+          <li><strong>100%</strong><span>Botanical dyes</span></li>
+          <li><strong>38</strong><span>Local artisans</span></li>
+          <li><strong>0</strong><span>Fabric scraps wasted</span></li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <!-- ================= FOOTER ================= -->
+  <footer class="footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a href="#home" class="brand brand-light" aria-label="Leafs &amp; Thread home">
+          <img src="assets/logo.png" alt="Leafs &amp; Thread logo" class="brand-icon">
+          <span class="brand-text">Leafs <em>&amp;</em> Thread</span>
+        </a>
+        <p>Sustainable, affordable, and fashionable garments handcrafted from upcycled zero-waste textiles and organic linen in the Philippines.</p>
+      </div>
+
+      <nav class="footer-links" aria-label="Quick links">
+        <h3>Quick Links</h3>
+        <ul>
+          <li><a href="#home">Home</a></li>
+          <li><a href="#shop">Shop</a></li>
+          <li><a href="#sustainability">Sustainability</a></li>
+          <li><a href="#about">About</a></li>
+          <li><a href="admin-auth.php">Manager Portal</a></li>
+        </ul>
+      </nav>
+
+      <div class="footer-info">
+        <h3>We Accept</h3>
+        <ul>
+          <li>Cash on Delivery (COD)</li>
+          <li>GCash QR Payment</li>
+          <li>Guest checkout — no account needed</li>
+        </ul>
+      </div>
+    </div>
+    <div class="container footer-bottom">
+      <p>&copy; <span id="year">2026</span> Leafs &amp; Thread Apparel. All rights reserved.</p>
+      <p class="footer-tagline"><em>Woven by Nature, Made with Purpose.</em></p>
+    </div>
+  </footer>
+
+  <!-- ================= CART DRAWER ================= -->
+  <div class="overlay" id="overlay" hidden></div>
+
+  <aside class="cart-drawer" id="cartDrawer" aria-label="Shopping cart" aria-hidden="true">
+    <div class="drawer-header">
+      <h2>Your Cart</h2>
+      <button class="icon-btn" id="closeCart" aria-label="Close cart">&times;</button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="cart-empty" id="cartEmpty">
+        <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+          <path d="M32 6C16 18 13 36 24 54C40 46 46 26 32 6Z" fill="#EADEC9" stroke="#4B5320" stroke-width="2"/>
+          <path d="M32 12C29 26 27 40 24 54" stroke="#D4A373" stroke-width="2" fill="none"/>
+        </svg>
+        <p>Your cart is empty.</p>
+        <a href="#shop" class="btn btn-outline" id="emptyShopLink">Start Shopping</a>
+      </div>
+      <ul class="cart-items" id="cartItems"></ul>
+    </div>
+
+    <div class="drawer-footer" id="drawerFooter">
+      <div class="cart-subtotal">
+        <span>Subtotal</span>
+        <strong id="cartSubtotal">₱0.00</strong>
+      </div>
+      <p class="drawer-note">Shipping calculated at checkout. Free delivery on orders ₱2,500 and up.</p>
+      <button class="btn btn-primary btn-block" id="checkoutButton">Proceed to Checkout</button>
+    </div>
+  </aside>
+
+  <!-- ================= CHECKOUT MODAL ================= -->
+  <div class="modal" id="checkoutModal" role="dialog" aria-modal="true" aria-labelledby="checkoutTitle" hidden>
+    <div class="modal-dialog">
+      <button class="icon-btn modal-close" id="closeCheckout" aria-label="Close checkout">&times;</button>
+
+      <!-- Checkout view -->
+      <div class="checkout-view" id="checkoutView">
+        <header class="modal-header">
+          <p class="eyebrow">Guest Checkout</p>
+          <h2 id="checkoutTitle">Complete Your <em>Order</em></h2>
+          <p class="modal-lead">No account needed — just your delivery details.</p>
+        </header>
+
+        <form class="checkout-form" id="checkoutForm" novalidate>
+          <div class="checkout-columns">
+            <div class="checkout-main">
+              <fieldset class="form-section">
+                <legend>Delivery Details</legend>
+
+                <div class="form-group">
+                  <label for="fullName">Full Name <span class="req">*</span></label>
+                  <input type="text" id="fullName" name="fullName" autocomplete="name" placeholder="Juan Dela Cruz" required>
+                  <small class="error-msg" id="fullNameError"></small>
+                </div>
+
+                <div class="form-group">
+                  <label for="mobile">Mobile Number <span class="req">*</span></label>
+                  <input type="tel" id="mobile" name="mobile" autocomplete="tel" placeholder="09XX XXX XXXX" inputmode="numeric" required>
+                  <small class="error-msg" id="mobileError"></small>
+                </div>
+
+                <div class="form-group">
+                  <label for="address">Complete Delivery Address <span class="req">*</span></label>
+                  <textarea id="address" name="address" rows="3" autocomplete="street-address" placeholder="House/Unit No., Street, Barangay, City/Municipality, Province, ZIP" required></textarea>
+                  <small class="error-msg" id="addressError"></small>
+                </div>
+
+                <div class="form-group">
+                  <label for="notes">Order Notes <span class="optional">(optional)</span></label>
+                  <textarea id="notes" name="notes" rows="2" placeholder="Landmarks, preferred delivery time, gift message…"></textarea>
+                </div>
+              </fieldset>
+
+              <fieldset class="form-section">
+                <legend>Payment Method</legend>
+
+                <label class="payment-option">
+                  <input type="radio" name="payment" value="cod" checked>
+                  <span class="payment-box">
+                    <span class="payment-title">Cash on Delivery (COD)</span>
+                    <span class="payment-desc">Pay in cash upon delivery to your doorstep.</span>
+                  </span>
+                </label>
+
+                <label class="payment-option">
+                  <input type="radio" name="payment" value="gcash">
+                  <span class="payment-box">
+                    <span class="payment-title">GCash (QR Code Payment)</span>
+                    <span class="payment-desc">Scan our QR code and enter your reference number.</span>
+                  </span>
+                </label>
+
+                <div class="cod-note" id="codNote">
+                  <span aria-hidden="true">💵</span> Pay in cash upon delivery to your doorstep.
+                </div>
+
+                <div class="gcash-box" id="gcashBox" hidden>
+                  <div class="gcash-header">
+                    <span class="gcash-logo">G</span>
+                    <span>GCash Payment</span>
+                  </div>
+                  <div class="gcash-body">
+                    <div class="qr-wrap">
+                      <div class="qr-code" id="qrCode" aria-label="GCash QR code for Leafs &amp; Thread" role="img"></div>
+                      <p class="qr-label">Scan to Pay via GCash — Leafs &amp; Thread</p>
+                    </div>
+                    <div class="gcash-details">
+                      <p class="gcash-amount-label">Total Amount Due</p>
+                      <p class="gcash-amount" id="gcashAmount">₱0.00</p>
+                      <p class="gcash-account"><strong>Leafs &amp; Thread Apparel</strong> | 09XX-XXX-XXXX</p>
+                      <ol class="gcash-steps">
+                        <li>Open GCash and tap <strong>Pay QR</strong>.</li>
+                        <li>Scan the code and pay the exact amount.</li>
+                        <li>Enter your 13-digit reference number below.</li>
+                      </ol>
+                    </div>
+                  </div>
+                  <div class="form-group">
+                    <label for="gcashRef">GCash Reference Number <span class="req">*</span></label>
+                    <input type="text" id="gcashRef" name="gcashRef" placeholder="e.g. 1012345678901" inputmode="numeric" maxlength="13">
+                    <small class="error-msg" id="gcashRefError"></small>
+                  </div>
+                </div>
+              </fieldset>
+            </div>
+
+            <aside class="order-summary" aria-label="Order summary">
+              <h3>Order Summary</h3>
+              <ul class="summary-items" id="summaryItems"></ul>
+              <div class="summary-row"><span>Subtotal</span><span id="summarySubtotal">₱0.00</span></div>
+              <div class="summary-row"><span>Shipping</span><span id="summaryShipping">₱0.00</span></div>
+              <div class="summary-row summary-total"><span>Total</span><span id="summaryTotal">₱0.00</span></div>
+              <button type="submit" class="btn btn-primary btn-block" id="placeOrderButton">Place Order</button>
+              <p class="summary-note">🔒 Guest checkout · No sign-in required</p>
+            </aside>
+          </div>
+        </form>
+      </div>
+
+      <!-- Confirmation view -->
+      <div class="confirmation-view" id="confirmationView" hidden>
+        <div class="confirm-icon" aria-hidden="true">
+          <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="#4B5320"/><path d="M19 33l9 9 17-19" fill="none" stroke="#F4F1EA" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <p class="eyebrow">Order Confirmed</p>
+        <h2>Thank you, <em id="confirmName">friend</em>!</h2>
+        <p class="modal-lead">Your order has been placed. Please keep your tracking ID for reference.</p>
+        <div class="tracking-id">
+          <span>Order Tracking ID</span>
+          <strong id="confirmId">#LT-00000</strong>
+        </div>
+
+        <div class="confirm-details">
+          <div class="confirm-block">
+            <h3>Delivery Details</h3>
+            <dl>
+              <dt>Name</dt><dd id="confirmFullName"></dd>
+              <dt>Mobile</dt><dd id="confirmMobile"></dd>
+              <dt>Address</dt><dd id="confirmAddress"></dd>
+              <dt>Notes</dt><dd id="confirmNotes"></dd>
+              <dt>Payment</dt><dd id="confirmPayment"></dd>
+              <dt>Date</dt><dd id="confirmDate"></dd>
+            </dl>
+          </div>
+          <div class="confirm-block">
+            <h3>Items Ordered</h3>
+            <ul class="summary-items" id="confirmItems"></ul>
+            <div class="summary-row"><span>Subtotal</span><span id="confirmSubtotal"></span></div>
+            <div class="summary-row"><span>Shipping</span><span id="confirmShipping"></span></div>
+            <div class="summary-row summary-total"><span>Total</span><span id="confirmTotal"></span></div>
+          </div>
+        </div>
+
+        <button class="btn btn-primary" id="continueShopping">Continue Shopping</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="script.js"></script>
+</body>
+</html>
+
