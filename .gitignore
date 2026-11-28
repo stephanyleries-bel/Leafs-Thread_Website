@@ -1,0 +1,8 @@
+# Environment secrets
+.env
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
