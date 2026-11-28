@@ -143,6 +143,26 @@ function ensure_portal_tables(PDO $pdo): void
         $pdo->exec('ALTER TABLE admins ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT "approved" AFTER role');
     }
 
+    // Upgrade existing orders table if created before the customer_email column existed
+    $hasOrdersTable = $pdo->query("SHOW TABLES LIKE 'orders'")->fetch();
+    if ($hasOrdersTable) {
+        $hasCustomerEmail = $pdo->query("SHOW COLUMNS FROM orders LIKE 'customer_email'")->fetch();
+        if (!$hasCustomerEmail) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN customer_email VARCHAR(190) NULL AFTER customer_name');
+        }
+        $refCol = $pdo->query("SHOW COLUMNS FROM orders LIKE 'gcash_reference'")->fetch();
+        if ($refCol && stripos((string)($refCol['Type'] ?? ''), 'varchar(20)') !== false) {
+            $pdo->exec('ALTER TABLE orders MODIFY COLUMN gcash_reference VARCHAR(40) NULL');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'order_status'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN order_status VARCHAR(30) NOT NULL DEFAULT "pending_verification" AFTER gcash_reference');
+            $pdo->exec('UPDATE orders SET order_status = "confirmed" WHERE payment_method = "COD"');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'status_note'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN status_note VARCHAR(255) NULL AFTER order_status');
+        }
+    }
+
     // Sync Main Manager account from .env so it is always approved and active
     $mainEmail = strtolower(trim(env('MAIN_ADMIN_EMAIL', '')));
     $mainPass  = env('MAIN_ADMIN_PASSWORD', '');

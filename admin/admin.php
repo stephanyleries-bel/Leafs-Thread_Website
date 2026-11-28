@@ -256,6 +256,85 @@ try {
                 $del->execute([':id' => $productId]);
                 $flashSuccess = 'Product removed from the catalog.';
             }
+        } elseif ($action === 'update_order_status') {
+            $orderId   = (int)($_POST['order_id'] ?? 0);
+            $newStatus = trim((string)($_POST['new_status'] ?? ''));
+            $note      = mb_substr(trim((string)($_POST['status_note'] ?? '')), 0, 255);
+            $allowed   = ['confirmed', 'shipped', 'delivered', 'rejected'];
+
+            if ($orderId <= 0 || !in_array($newStatus, $allowed, true)) {
+                $flashError = 'Invalid order status update request.';
+            } else {
+                $pdo->beginTransaction();
+                $selOrd = $pdo->prepare('SELECT id, tracking_id, order_status, items_json FROM orders WHERE id = :id FOR UPDATE');
+                $selOrd->execute([':id' => $orderId]);
+                $ordRow = $selOrd->fetch();
+
+                if (!$ordRow) {
+                    $pdo->rollBack();
+                    $flashError = 'Order not found.';
+                } else {
+                    $prevStatus = (string)($ordRow['order_status'] ?? 'pending_verification');
+
+                    if ($prevStatus === 'rejected') {
+                        $pdo->rollBack();
+                        $flashError = 'Order #' . $ordRow['tracking_id'] . ' was already rejected and cannot be modified.';
+                    } else {
+                        // Restore per-size stock automatically when rejecting/cancelling an order
+                        if ($newStatus === 'rejected') {
+                            if ($note === '') {
+                                $note = 'Payment reference number could not be verified.';
+                            }
+                            $decoded = json_decode((string)$ordRow['items_json'], true);
+                            $ordItems = is_array($decoded['items'] ?? null) ? $decoded['items'] : [];
+                            $restoreBySku = [];
+                            foreach ($ordItems as $ci) {
+                                $sku = (string)($ci['id'] ?? '');
+                                $sz  = (string)($ci['size'] ?? '');
+                                $qty = (int)($ci['qty'] ?? 0);
+                                if ($sku !== '' && in_array($sz, ['S', 'M', 'L', 'XL'], true) && $qty > 0) {
+                                    $restoreBySku[$sku][$sz] = ($restoreBySku[$sku][$sz] ?? 0) + $qty;
+                                }
+                            }
+                            $lockP = $pdo->prepare('SELECT id, price, variants_json FROM products WHERE sku = :sku FOR UPDATE');
+                            $updP  = $pdo->prepare('UPDATE products SET variants_json = :variants WHERE id = :id');
+                            foreach ($restoreBySku as $sku => $szMap) {
+                                $lockP->execute([':sku' => $sku]);
+                                $pRow = $lockP->fetch();
+                                if (!$pRow) {
+                                    continue;
+                                }
+                                $vars = normalize_product_variants($pRow['variants_json'] ?? null, (float)$pRow['price']);
+                                foreach ($szMap as $sz => $q) {
+                                    $vars[$sz]['stock'] = (int)($vars[$sz]['stock'] ?? 0) + $q;
+                                }
+                                $updP->execute([
+                                    ':variants' => json_encode($vars),
+                                    ':id'       => (int)$pRow['id'],
+                                ]);
+                            }
+                        }
+
+                        $updOrd = $pdo->prepare(
+                            'UPDATE orders SET order_status = :status, status_note = :note WHERE id = :id'
+                        );
+                        $updOrd->execute([
+                            ':status' => $newStatus,
+                            ':note'   => $note !== '' ? $note : null,
+                            ':id'     => $orderId,
+                        ]);
+                        $pdo->commit();
+
+                        $labels = [
+                            'confirmed' => 'Payment accepted — order #' . $ordRow['tracking_id'] . ' is now ready for shipping.',
+                            'shipped'   => 'Order #' . $ordRow['tracking_id'] . ' marked as Shipped.',
+                            'delivered' => 'Order #' . $ordRow['tracking_id'] . ' marked as Delivered.',
+                            'rejected'  => 'Order #' . $ordRow['tracking_id'] . ' rejected and item stock restored.',
+                        ];
+                        $flashSuccess = $labels[$newStatus] ?? 'Order updated.';
+                    }
+                }
+            }
         } elseif ($action === 'approve_manager' || $action === 'reject_manager') {
             if (!$isMainManager) {
                 $flashError = 'Only the Main Manager can approve or reject manager applications.';
@@ -298,8 +377,10 @@ try {
     }
 
     foreach ($orders as $order) {
-        $totalRevenue += (float)$order['total_amount'];
-        if (($order['payment_method'] ?? '') === 'GCash') {
+        if (($order['order_status'] ?? '') !== 'rejected') {
+            $totalRevenue += (float)$order['total_amount'];
+        }
+        if (($order['payment_method'] ?? '') !== 'COD') {
             $gcashCount++;
         } else {
             $codCount++;
@@ -354,7 +435,7 @@ function peso(float $amount): string
           <span class="role-badge<?= $isMainManager ? ' role-badge-main' : '' ?>"><?= h($adminRole) ?></span>
         </span>
         <a href="../pages/shop.html" class="btn btn-outline btn-sm">View Storefront</a>
-        <a href="admin-logout.php" class="btn btn-primary btn-sm">Log Out</a>
+        <a href="admin-logout.php" class="btn btn-primary btn-sm" data-confirm-title="Log Out?" data-confirm="Are you sure you want to log out of the Manager Dashboard?" data-confirm-ok="Log Out">Log Out</a>
       </div>
     </nav>
   </header>
@@ -388,7 +469,7 @@ function peso(float $amount): string
         <article class="stat-card">
           <span class="stat-label">Total Orders</span>
           <strong class="stat-value"><?= count($orders) ?></strong>
-          <small><?= $codCount ?> COD · <?= $gcashCount ?> GCash</small>
+          <small><?= $codCount ?> COD · <?= $gcashCount ?> Online / QR</small>
         </article>
         <article class="stat-card">
           <span class="stat-label">Total Revenue</span>
@@ -441,7 +522,7 @@ function peso(float $amount): string
                         <td>
                           <div class="action-inline">
                             <?php if ($st !== 'approved'): ?>
-                              <form method="POST" action="admin.php#applications">
+                              <form method="POST" action="admin.php#applications" data-confirm-title="Approve Manager?" data-confirm="Approve <?= h((string)$m['full_name']) ?>? They will be able to log in and manage the dashboard." data-confirm-ok="Yes, Approve">
                                 <input type="hidden" name="action" value="approve_manager">
                                 <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
                                 <input type="hidden" name="manager_id" value="<?= (int)$m['id'] ?>">
@@ -449,7 +530,7 @@ function peso(float $amount): string
                               </form>
                             <?php endif; ?>
                             <?php if ($st !== 'rejected'): ?>
-                              <form method="POST" action="admin.php#applications" onsubmit="return confirm('<?= $st === 'approved' ? 'Revoke this manager\'s dashboard access?' : 'Reject this manager application?' ?>');">
+                              <form method="POST" action="admin.php#applications" data-confirm-title="<?= $st === 'approved' ? 'Revoke Access?' : 'Reject Application?' ?>" data-confirm="<?= $st === 'approved' ? 'Revoke dashboard access for ' . h((string)$m['full_name']) . '?' : 'Reject the manager application from ' . h((string)$m['full_name']) . '?' ?>" data-confirm-ok="<?= $st === 'approved' ? 'Yes, Revoke' : 'Yes, Reject' ?>" data-confirm-variant="danger">
                                 <input type="hidden" name="action" value="reject_manager">
                                 <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
                                 <input type="hidden" name="manager_id" value="<?= (int)$m['id'] ?>">
@@ -609,7 +690,7 @@ function peso(float $amount): string
                           </div>
                           <details class="variant-editor">
                             <summary>Edit stock &amp; prices</summary>
-                            <form method="POST" action="admin.php#products" class="variant-edit-form">
+                            <form method="POST" action="admin.php#products" class="variant-edit-form" data-confirm-title="Save Changes?" data-confirm="Save updated per-size prices and stock for <?= h((string)$p['name']) ?>?" data-confirm-ok="Save Changes">
                               <input type="hidden" name="action" value="update_variants">
                               <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
                               <input type="hidden" name="product_id" value="<?= (int)$p['id'] ?>">
@@ -633,7 +714,7 @@ function peso(float $amount): string
                         </td>
                         <td><strong><?= h($priceLabel) ?></strong></td>
                         <td>
-                          <form method="POST" action="admin.php#products" onsubmit="return confirm('Remove this product from the storefront?');">
+                          <form method="POST" action="admin.php#products" data-confirm-title="Delete Product?" data-confirm="Remove <?= h((string)$p['name']) ?> from the live storefront? This cannot be undone." data-confirm-ok="Yes, Delete" data-confirm-variant="danger">
                             <input type="hidden" name="action" value="delete_product">
                             <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
                             <input type="hidden" name="product_id" value="<?= (int)$p['id'] ?>">
@@ -670,7 +751,7 @@ function peso(float $amount): string
                     <th>Items</th>
                     <th>Payment</th>
                     <th>Total</th>
-                    <th>Date</th>
+                    <th>Status &amp; Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -680,11 +761,29 @@ function peso(float $amount): string
                       $orderItems = is_array($decoded) && isset($decoded['items']) && is_array($decoded['items'])
                         ? $decoded['items']
                         : [];
+                      $ordStatus = (string)($o['order_status'] ?? '');
+                      if ($ordStatus === '') {
+                          $ordStatus = (($o['payment_method'] ?? '') === 'COD') ? 'confirmed' : 'pending_verification';
+                      }
+                      $statusMeta = [
+                          'pending_verification' => ['label' => 'Pending Payment',  'cls' => 'status-pending'],
+                          'confirmed'            => ['label' => 'Payment Verified', 'cls' => 'status-approved'],
+                          'shipped'              => ['label' => 'Shipped',          'cls' => 'status-shipped'],
+                          'delivered'            => ['label' => 'Delivered',        'cls' => 'status-approved'],
+                          'rejected'             => ['label' => 'Rejected',         'cls' => 'status-rejected'],
+                      ];
+                      $sInfo = $statusMeta[$ordStatus] ?? ['label' => ucfirst($ordStatus), 'cls' => 'status-pending'];
                     ?>
                     <tr>
-                      <td><code>#<?= h((string)$o['tracking_id']) ?></code></td>
                       <td>
+                        <code>#<?= h((string)$o['tracking_id']) ?></code>
+                        <div class="table-sub"><?= h((string)$o['created_at']) ?></div>
+                      </td>
+                      <td class="admin-customer-cell">
                         <strong><?= h((string)$o['customer_name']) ?></strong>
+                        <?php if (!empty($o['customer_email'])): ?>
+                          <div class="table-sub"><?= h((string)$o['customer_email']) ?></div>
+                        <?php endif; ?>
                         <div class="table-sub"><?= h((string)$o['mobile_number']) ?></div>
                         <div class="table-sub"><?= h((string)$o['delivery_address']) ?></div>
                       </td>
@@ -702,11 +801,60 @@ function peso(float $amount): string
                       <td>
                         <span class="mini-pill"><?= h((string)$o['payment_method']) ?></span>
                         <?php if (!empty($o['gcash_reference'])): ?>
-                          <div class="table-sub">Ref: <?= h((string)$o['gcash_reference']) ?></div>
+                          <div class="table-sub">Ref: <strong><?= h((string)$o['gcash_reference']) ?></strong></div>
                         <?php endif; ?>
                       </td>
                       <td><strong><?= h(peso((float)$o['total_amount'])) ?></strong></td>
-                      <td class="table-sub"><?= h((string)$o['created_at']) ?></td>
+                      <td>
+                        <span class="status-pill <?= h($sInfo['cls']) ?>"><?= h($sInfo['label']) ?></span>
+                        <?php if (!empty($o['status_note'])): ?>
+                          <div class="table-sub" style="margin-top:0.25rem;"><?= h((string)$o['status_note']) ?></div>
+                        <?php endif; ?>
+
+                        <div class="action-inline" style="margin-top:0.45rem;">
+                          <?php if ($ordStatus === 'pending_verification'): ?>
+                            <form method="POST" action="admin.php#orders" data-confirm-title="Accept Payment?" data-confirm="Accept payment for order #<?= h((string)$o['tracking_id']) ?>? This will mark it as Payment Verified and ready for shipping." data-confirm-ok="Accept Payment">
+                              <input type="hidden" name="action" value="update_order_status">
+                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                              <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
+                              <input type="hidden" name="new_status" value="confirmed">
+                              <button type="submit" class="btn-approve">Accept Payment</button>
+                            </form>
+                            <form method="POST" action="admin.php#orders" data-confirm-title="Reject Payment?" data-confirm="Reject payment for order #<?= h((string)$o['tracking_id']) ?>? Item stock will be restored to inventory." data-confirm-ok="Reject Order" data-confirm-variant="danger" data-confirm-prompt="true" data-confirm-prompt-label="Reason (shown to customer on Track Order)" data-confirm-prompt-default="Payment reference number did not match our records.">
+                              <input type="hidden" name="action" value="update_order_status">
+                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                              <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
+                              <input type="hidden" name="new_status" value="rejected">
+                              <input type="hidden" name="status_note" value="">
+                              <button type="submit" class="btn-reject">Reject</button>
+                            </form>
+                          <?php elseif ($ordStatus === 'confirmed'): ?>
+                            <form method="POST" action="admin.php#orders" data-confirm-title="Mark as Shipped?" data-confirm="Mark order #<?= h((string)$o['tracking_id']) ?> as Shipped? Customers will see it on Track Order." data-confirm-ok="Mark Shipped">
+                              <input type="hidden" name="action" value="update_order_status">
+                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                              <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
+                              <input type="hidden" name="new_status" value="shipped">
+                              <button type="submit" class="btn-approve">Mark Shipped</button>
+                            </form>
+                            <form method="POST" action="admin.php#orders" data-confirm-title="Cancel Order?" data-confirm="Cancel order #<?= h((string)$o['tracking_id']) ?>? Item stock will be restored to inventory." data-confirm-ok="Cancel Order" data-confirm-variant="danger" data-confirm-prompt="true" data-confirm-prompt-label="Reason (shown to customer on Track Order)" data-confirm-prompt-default="Order cancelled by store.">
+                              <input type="hidden" name="action" value="update_order_status">
+                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                              <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
+                              <input type="hidden" name="new_status" value="rejected">
+                              <input type="hidden" name="status_note" value="">
+                              <button type="submit" class="btn-reject">Cancel</button>
+                            </form>
+                          <?php elseif ($ordStatus === 'shipped'): ?>
+                            <form method="POST" action="admin.php#orders" data-confirm-title="Mark as Delivered?" data-confirm="Mark order #<?= h((string)$o['tracking_id']) ?> as Delivered?" data-confirm-ok="Mark Delivered">
+                              <input type="hidden" name="action" value="update_order_status">
+                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                              <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
+                              <input type="hidden" name="new_status" value="delivered">
+                              <button type="submit" class="btn-approve">Mark Delivered</button>
+                            </form>
+                          <?php endif; ?>
+                        </div>
+                      </td>
                     </tr>
                   <?php endforeach; ?>
                 </tbody>
@@ -719,5 +867,6 @@ function peso(float $amount): string
     </div>
   </main>
 
+  <script src="../assets/js/confirm-modal.js"></script>
 </body>
 </html>

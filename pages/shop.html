@@ -36,6 +36,7 @@
         <li><a href="#shop" class="nav-link">Shop</a></li>
         <li><a href="#sustainability" class="nav-link">Sustainability</a></li>
         <li><a href="#about" class="nav-link">About</a></li>
+        <li><a href="#track" class="nav-link" id="openTrackOrder">Track Order</a></li>
         <li><a href="../index.html" class="nav-link-portal">Switch Role</a></li>
       </ul>
 
@@ -266,6 +267,7 @@
           <li><a href="#shop">Shop</a></li>
           <li><a href="#sustainability">Sustainability</a></li>
           <li><a href="#about">About</a></li>
+          <li><a href="#track" id="footerTrackOrder">Track Order</a></li>
           <li><a href="../admin/admin-auth.php">Manager Portal</a></li>
         </ul>
       </nav>
@@ -341,15 +343,109 @@
                   <small class="error-msg" id="fullNameError"></small>
                 </div>
 
-                <div class="form-group">
-                  <label for="mobile">Mobile Number <span class="req">*</span></label>
-                  <input type="tel" id="mobile" name="mobile" autocomplete="tel" placeholder="09XX XXX XXXX" inputmode="numeric" required>
-                  <small class="error-msg" id="mobileError"></small>
+                <div class="address-grid">
+                  <div class="form-group">
+                    <label for="email">Email Address <span class="req">*</span></label>
+                    <input type="email" id="email" name="email" autocomplete="email" placeholder="juan@example.com" required>
+                    <small class="error-msg" id="emailError"></small>
+                  </div>
+
+                  <div class="form-group">
+                    <label for="mobile">Mobile Number <span class="req">*</span></label>
+                    <input type="tel" id="mobile" name="mobile" autocomplete="tel" placeholder="09XX XXX XXXX" inputmode="numeric" required>
+                    <small class="error-msg" id="mobileError"></small>
+                  </div>
                 </div>
 
-                <div class="form-group">
-                  <label for="address">Complete Delivery Address <span class="req">*</span></label>
-                  <textarea id="address" name="address" rows="3" autocomplete="street-address" placeholder="House/Unit No., Street, Barangay, City/Municipality, Province, ZIP" required></textarea>
+                <div class="address-section" id="addressSection">
+                  <div class="form-group">
+                    <label for="addrCountry">Country <span class="req">*</span></label>
+                    <select id="addrCountry" name="addrCountry" autocomplete="country-name" required>
+                      <option value="Philippines" selected>Philippines</option>
+                      <option value="Australia">Australia</option>
+                      <option value="Canada">Canada</option>
+                      <option value="Hong Kong">Hong Kong</option>
+                      <option value="Japan">Japan</option>
+                      <option value="Malaysia">Malaysia</option>
+                      <option value="Singapore">Singapore</option>
+                      <option value="South Korea">South Korea</option>
+                      <option value="United Arab Emirates">United Arab Emirates</option>
+                      <option value="United Kingdom">United Kingdom</option>
+                      <option value="United States">United States</option>
+                      <option value="Other">Other</option>
+                    </select>
+                    <small class="error-msg" id="addrCountryError"></small>
+                  </div>
+
+                  <!-- Philippines cascading dropdowns (PSGC) -->
+                  <div class="address-grid" id="phAddressFields">
+                    <div class="form-group">
+                      <label for="addrRegion">Region <span class="req">*</span></label>
+                      <select id="addrRegion" name="addrRegion" required>
+                        <option value="">Loading regions…</option>
+                      </select>
+                      <small class="error-msg" id="addrRegionError"></small>
+                    </div>
+
+                    <div class="form-group">
+                      <label for="addrProvince">Province <span class="req">*</span></label>
+                      <select id="addrProvince" name="addrProvince" required disabled>
+                        <option value="">Select Region first</option>
+                      </select>
+                      <small class="error-msg" id="addrProvinceError"></small>
+                    </div>
+
+                    <div class="form-group">
+                      <label for="addrCity">City / Municipality <span class="req">*</span></label>
+                      <select id="addrCity" name="addrCity" required disabled>
+                        <option value="">Select Province first</option>
+                      </select>
+                      <small class="error-msg" id="addrCityError"></small>
+                    </div>
+
+                    <div class="form-group">
+                      <label for="addrBarangay">Barangay <span class="req">*</span></label>
+                      <select id="addrBarangay" name="addrBarangay" required disabled>
+                        <option value="">Select City / Municipality first</option>
+                      </select>
+                      <small class="error-msg" id="addrBarangayError"></small>
+                    </div>
+                  </div>
+
+                  <!-- International or manual-fallback text inputs -->
+                  <div class="address-grid" id="intlAddressFields" hidden>
+                    <div class="form-group">
+                      <label for="addrIntlRegion">State / Province / Region <span class="req">*</span></label>
+                      <input type="text" id="addrIntlRegion" name="addrIntlRegion" autocomplete="address-level1" placeholder="e.g. California / Metro Manila">
+                      <small class="error-msg" id="addrIntlRegionError"></small>
+                    </div>
+
+                    <div class="form-group">
+                      <label for="addrIntlCity">City / Town &amp; Barangay <span class="req">*</span></label>
+                      <input type="text" id="addrIntlCity" name="addrIntlCity" autocomplete="address-level2" placeholder="e.g. Los Angeles / Quezon City, Brgy. Commonwealth">
+                      <small class="error-msg" id="addrIntlCityError"></small>
+                    </div>
+                  </div>
+
+                  <div class="address-street-row">
+                    <div class="form-group">
+                      <label for="addrStreet">Street Name, Building, House / Unit No. <span class="req">*</span></label>
+                      <input type="text" id="addrStreet" name="addrStreet" autocomplete="street-address" placeholder="e.g. Blk 4 Lot 12, Sampaguita St., Villa Verde" required>
+                      <small class="error-msg" id="addrStreetError"></small>
+                    </div>
+
+                    <div class="form-group">
+                      <label for="addrPostal">Postal / ZIP Code <span class="req">*</span></label>
+                      <input type="text" id="addrPostal" name="addrPostal" autocomplete="postal-code" placeholder="e.g. 1100" inputmode="numeric" maxlength="10" required>
+                      <small class="error-msg" id="addrPostalError"></small>
+                    </div>
+                  </div>
+
+                  <input type="hidden" id="address" name="address">
+                  <div class="address-preview" id="addressPreview" hidden>
+                    <span class="address-preview-label">Complete Delivery Address</span>
+                    <p class="address-preview-text" id="addressPreviewText"></p>
+                  </div>
                   <small class="error-msg" id="addressError"></small>
                 </div>
 
@@ -373,8 +469,8 @@
                 <label class="payment-option">
                   <input type="radio" name="payment" value="gcash">
                   <span class="payment-box">
-                    <span class="payment-title">GCash (QR Code Payment)</span>
-                    <span class="payment-desc">Scan our QR code and enter your reference number.</span>
+                    <span class="payment-title">Online Payment (InstaPay / QR Ph)</span>
+                    <span class="payment-desc">Pay via GCash, Maya, BPI, BDO, SeaBank, GoTyme, or any PH banking app.</span>
                   </span>
                 </label>
 
@@ -389,28 +485,36 @@
 
                 <div class="gcash-box" id="gcashBox" hidden>
                   <div class="gcash-header">
-                    <span class="gcash-logo">G</span>
-                    <span>GCash Payment</span>
+                    <span class="gcash-logo">QR</span>
+                    <span>Online Payment · InstaPay / QR Ph</span>
                   </div>
                   <div class="gcash-body">
                     <div class="qr-wrap">
-                      <div class="qr-code" id="qrCode" aria-label="GCash QR code for Leafs &amp; Thread" role="img"></div>
-                      <p class="qr-label">Scan to Pay via GCash — Leafs &amp; Thread</p>
+                      <button type="button" class="qr-code qr-code-photo" id="qrCode" aria-label="Enlarge InstaPay QR code" title="Tap to enlarge QR code">
+                        <img src="../assets/gcash-qr.jpg" alt="InstaPay / GCash QR code for Leafs &amp; Thread" id="gcashQrImg">
+                      </button>
+                      <p class="qr-label">Scan with GCash, Maya, or any PH Bank · Tap to enlarge</p>
                     </div>
                     <div class="gcash-details">
                       <p class="gcash-amount-label">Total Amount Due</p>
                       <p class="gcash-amount" id="gcashAmount">₱0.00</p>
-                      <p class="gcash-account"><strong>Leafs &amp; Thread Apparel</strong> | 09XX-XXX-XXXX</p>
+                      <div class="gcash-account-row">
+                        <p class="gcash-account">
+                          <strong id="gcashAccountName">Leafs &amp; Thread Apparel</strong> |
+                          <span id="gcashAccountNumber">09XX-XXX-XXXX</span>
+                        </p>
+                        <button type="button" class="btn-copy-gcash" id="copyGcashNumber">Copy</button>
+                      </div>
                       <ol class="gcash-steps">
-                        <li>Open GCash and tap <strong>Pay QR</strong>.</li>
-                        <li>Scan the code and pay the exact amount.</li>
-                        <li>Enter your 13-digit reference number below.</li>
+                        <li>Open <strong>GCash, Maya, or any PH banking app</strong> and tap <strong>Scan / Pay QR</strong>.</li>
+                        <li>Scan the QR code and pay the exact amount.</li>
+                        <li>Enter your <strong>Payment Reference Number</strong> below as proof of payment.</li>
                       </ol>
                     </div>
                   </div>
                   <div class="form-group">
-                    <label for="gcashRef">GCash Reference Number <span class="req">*</span></label>
-                    <input type="text" id="gcashRef" name="gcashRef" placeholder="e.g. 1012345678901" inputmode="numeric" maxlength="13">
+                    <label for="gcashRef">Payment Reference Number <span class="req">*</span></label>
+                    <input type="text" id="gcashRef" name="gcashRef" placeholder="e.g. 1012345678901 or Bank/InstaPay Ref No." maxlength="30">
                     <small class="error-msg" id="gcashRefError"></small>
                   </div>
                 </div>
@@ -454,6 +558,7 @@
             <h3>Delivery Details</h3>
             <dl>
               <dt>Name</dt><dd id="confirmFullName"></dd>
+              <dt>Email</dt><dd id="confirmEmail"></dd>
               <dt>Mobile</dt><dd id="confirmMobile"></dd>
               <dt>Address</dt><dd id="confirmAddress"></dd>
               <dt>Notes</dt><dd id="confirmNotes"></dd>
@@ -470,7 +575,91 @@
           </div>
         </div>
 
-        <button class="btn btn-primary" id="continueShopping">Continue Shopping</button>
+        <div class="receipt-status-note" id="receiptStatusNote" hidden role="status"></div>
+
+        <div class="confirm-actions">
+          <button type="button" class="btn btn-primary" id="downloadReceiptBtn">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>Download Receipt (PDF)</span>
+          </button>
+          <button type="button" class="btn btn-outline" id="emailReceiptBtn">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <rect x="2" y="4" width="20" height="16" rx="2"/>
+              <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+            </svg>
+            <span>Send to Email</span>
+          </button>
+          <button type="button" class="btn btn-outline" id="continueShopping">Continue Shopping</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= TRACK ORDER MODAL (NO LOGIN) ================= -->
+  <div class="modal" id="trackModal" role="dialog" aria-modal="true" aria-labelledby="trackModalTitle" hidden>
+    <div class="modal-dialog track-dialog">
+      <button type="button" class="icon-btn modal-close" id="closeTrackModal" aria-label="Close order tracker">&times;</button>
+
+      <header class="modal-header">
+        <p class="eyebrow">Guest Order Tracker</p>
+        <h2 id="trackModalTitle">Track Your <em>Order</em></h2>
+        <p class="modal-lead">No sign-in needed — enter your Tracking ID (e.g. <strong>LT-12345</strong>) to check your payment &amp; delivery status.</p>
+      </header>
+
+      <form class="track-form" id="trackForm" novalidate>
+        <div class="track-input-row">
+          <input type="text" id="trackInput" name="tracking_id" placeholder="Enter Tracking ID (e.g. LT-12345)" autocomplete="off" required>
+          <button type="submit" class="btn btn-primary" id="trackSubmitBtn">Track Order</button>
+        </div>
+        <small class="error-msg" id="trackError"></small>
+      </form>
+
+      <div class="track-result" id="trackResult" hidden>
+        <div class="track-status-banner" id="trackStatusBanner"></div>
+
+        <ol class="track-stepper" id="trackStepper" aria-label="Order progress">
+          <li data-step="1"><span class="step-dot">1</span><span class="step-label">Order Placed</span></li>
+          <li data-step="2"><span class="step-dot">2</span><span class="step-label">Payment Verified</span></li>
+          <li data-step="3"><span class="step-dot">3</span><span class="step-label">Shipped</span></li>
+          <li data-step="4"><span class="step-dot">4</span><span class="step-label">Delivered</span></li>
+        </ol>
+
+        <div class="confirm-details">
+          <div class="confirm-block">
+            <h3>Order Info</h3>
+            <dl>
+              <dt>Tracking ID</dt><dd id="trackIdOut"></dd>
+              <dt>Customer</dt><dd id="trackNameOut"></dd>
+              <dt>Contact</dt><dd id="trackContactOut"></dd>
+              <dt>Address</dt><dd id="trackAddressOut"></dd>
+              <dt>Payment</dt><dd id="trackPaymentOut"></dd>
+              <dt>Date</dt><dd id="trackDateOut"></dd>
+            </dl>
+          </div>
+          <div class="confirm-block">
+            <h3>Items Ordered</h3>
+            <ul class="summary-items" id="trackItemsOut"></ul>
+            <div class="summary-row"><span>Subtotal</span><span id="trackSubtotalOut"></span></div>
+            <div class="summary-row"><span>Shipping</span><span id="trackShippingOut"></span></div>
+            <div class="summary-row summary-total"><span>Total</span><span id="trackTotalOut"></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Online Payment / InstaPay QR Lightbox Popup -->
+  <div class="qr-lightbox" id="qrLightbox" role="dialog" aria-modal="true" aria-label="Full-size InstaPay QR code" hidden>
+    <div class="qr-lightbox-card">
+      <button type="button" class="icon-btn qr-lightbox-close" id="closeQrLightbox" aria-label="Close QR preview">&times;</button>
+      <img src="../assets/gcash-qr.jpg" alt="Full-size InstaPay QR code for Leafs &amp; Thread" id="qrLightboxImg">
+      <div class="qr-lightbox-footer">
+        <span class="qr-lightbox-hint">Scan with GCash, Maya, or any PH banking app</span>
+        <a href="../assets/gcash-qr.jpg" download="Leafs-and-Thread-InstaPay-QR.jpg" class="btn-copy-gcash" id="qrDownloadLink">Save QR</a>
       </div>
     </div>
   </div>
@@ -478,6 +667,7 @@
   <!-- Toast -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="../assets/js/confirm-modal.js"></script>
   <script src="../assets/js/script.js"></script>
 </body>
 </html>

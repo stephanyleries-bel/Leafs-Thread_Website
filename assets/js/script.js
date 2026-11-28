@@ -148,6 +148,7 @@
   /* ---------- State ---------- */
   let cart = loadCart();
   let lastFocused = null;
+  let lastConfirmedOrder = null;
 
   function loadCart() {
     try {
@@ -213,6 +214,9 @@
     summaryShipping: $("#summaryShipping"),
     summaryTotal: $("#summaryTotal"),
     placeOrderButton: $("#placeOrderButton"),
+    downloadReceiptBtn: $("#downloadReceiptBtn"),
+    emailReceiptBtn: $("#emailReceiptBtn"),
+    receiptStatusNote: $("#receiptStatusNote"),
     continueShopping: $("#continueShopping"),
     toast: $("#toast"),
     year: $("#year"),
@@ -370,10 +374,17 @@
     renderCart();
   }
 
-  function removeItem(index) {
+  async function removeItem(index) {
     const item = cart[index];
     if (!item) return;
     const name = findProduct(item.id).name;
+    const ok = await window.ltConfirm({
+      title: "Remove Item?",
+      message: "Remove " + name + " (Size " + item.size + ") from your cart?",
+      confirmText: "Remove",
+      variant: "danger",
+    });
+    if (!ok) return;
     cart.splice(index, 1);
     saveCart();
     renderCart();
@@ -457,8 +468,9 @@
     if (!isGcash) clearError("gcashRef");
   }
 
-  /* ---------- QR Code (decorative, scannable-style) ---------- */
+  /* ---------- QR Code (decorative fallback if no real QR image exists) ---------- */
   function buildQR() {
+    if (!el.qrCode || $("#gcashQrImg")) return;
     const N = 29;
     const grid = Array.from({ length: N }, () => new Array(N).fill(null));
 
@@ -526,29 +538,334 @@
       "</svg>";
   }
 
+  /* ---------- Structured Address Selector (PSGC Cascading Dropdowns) ---------- */
+  const PSGC_BASE = "https://psgc.gitlab.io/api";
+  const psgcCache = new Map();
+  let phApiFailed = false;
+
+  const addrEl = {
+    country: () => $("#addrCountry"),
+    phWrap: () => $("#phAddressFields"),
+    intlWrap: () => $("#intlAddressFields"),
+    region: () => $("#addrRegion"),
+    province: () => $("#addrProvince"),
+    city: () => $("#addrCity"),
+    barangay: () => $("#addrBarangay"),
+    intlRegion: () => $("#addrIntlRegion"),
+    intlCity: () => $("#addrIntlCity"),
+    street: () => $("#addrStreet"),
+    postal: () => $("#addrPostal"),
+    hidden: () => $("#address"),
+    preview: () => $("#addressPreview"),
+    previewText: () => $("#addressPreviewText"),
+  };
+
+  function isPhDropdownMode() {
+    const c = addrEl.country();
+    return Boolean(c && c.value === "Philippines" && !phApiFailed);
+  }
+
+  async function fetchPSGC(path) {
+    if (psgcCache.has(path)) return psgcCache.get(path);
+    const res = await fetch(PSGC_BASE + path, { headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error("PSGC request failed (" + res.status + ")");
+    const data = await res.json();
+    if (!Array.isArray(data)) throw new Error("Unexpected PSGC payload");
+    psgcCache.set(path, data);
+    return data;
+  }
+
+  function setSelectOptions(selectEl, items, placeholder, labelFn) {
+    if (!selectEl) return;
+    const opts = ['<option value="">' + escapeHTML(placeholder) + "</option>"];
+    items.forEach((item) => {
+      const label = labelFn ? labelFn(item) : item.name;
+      opts.push(
+        '<option value="' + escapeHTML(item.code) + '" data-name="' + escapeHTML(label) + '">' +
+          escapeHTML(label) +
+        "</option>"
+      );
+    });
+    selectEl.innerHTML = opts.join("");
+    selectEl.disabled = false;
+  }
+
+  function resetSelect(selectEl, placeholder, disabled) {
+    if (!selectEl) return;
+    selectEl.innerHTML = '<option value="">' + escapeHTML(placeholder) + "</option>";
+    selectEl.value = "";
+    selectEl.disabled = Boolean(disabled);
+    clearError(selectEl.id);
+  }
+
+  function selectedOptionLabel(selectEl) {
+    if (!selectEl || !selectEl.value) return "";
+    const opt = selectEl.options[selectEl.selectedIndex];
+    return opt ? (opt.dataset.name || opt.textContent || "").trim() : "";
+  }
+
+  function formatBarangay(name) {
+    if (!name) return "";
+    return /^(brgy\.?|barangay)\s/i.test(name) ? name : "Brgy. " + name;
+  }
+
+  function composeFullAddress() {
+    const country = addrEl.country() ? addrEl.country().value.trim() : "";
+    const street = addrEl.street() ? addrEl.street().value.trim() : "";
+    const postal = addrEl.postal() ? addrEl.postal().value.trim() : "";
+    let parts = [];
+
+    if (isPhDropdownMode()) {
+      const brgy = formatBarangay(selectedOptionLabel(addrEl.barangay()));
+      const city = selectedOptionLabel(addrEl.city());
+      const province = selectedOptionLabel(addrEl.province());
+      const region = selectedOptionLabel(addrEl.region());
+      parts = [street, brgy, city, province, region, postal, country].filter(Boolean);
+    } else {
+      const intlCity = addrEl.intlCity() ? addrEl.intlCity().value.trim() : "";
+      const intlRegion = addrEl.intlRegion() ? addrEl.intlRegion().value.trim() : "";
+      parts = [street, intlCity, intlRegion, postal, country].filter(Boolean);
+    }
+
+    const full = parts.join(", ");
+    if (addrEl.hidden()) addrEl.hidden().value = full;
+
+    const preview = addrEl.preview();
+    const previewText = addrEl.previewText();
+    if (preview && previewText) {
+      if (parts.length >= 2) {
+        previewText.textContent = full;
+        preview.hidden = false;
+      } else {
+        previewText.textContent = "";
+        preview.hidden = true;
+      }
+    }
+    return full;
+  }
+
+  function syncAddressModeUI() {
+    const usePh = isPhDropdownMode();
+    const phWrap = addrEl.phWrap();
+    const intlWrap = addrEl.intlWrap();
+    if (phWrap) phWrap.hidden = !usePh;
+    if (intlWrap) intlWrap.hidden = usePh;
+
+    ["addrRegion", "addrProvince", "addrCity", "addrBarangay"].forEach((id) => {
+      const field = $("#" + id);
+      if (field) field.required = usePh;
+      if (!usePh) clearError(id);
+    });
+    ["addrIntlRegion", "addrIntlCity"].forEach((id) => {
+      const field = $("#" + id);
+      if (field) field.required = !usePh;
+      if (usePh) clearError(id);
+    });
+
+    const postal = addrEl.postal();
+    if (postal) {
+      const isPh = addrEl.country() && addrEl.country().value === "Philippines";
+      postal.inputMode = isPh ? "numeric" : "text";
+      postal.placeholder = isPh ? "e.g. 1100" : "e.g. 90001";
+    }
+    composeFullAddress();
+  }
+
+  function enableManualFallback() {
+    phApiFailed = true;
+    syncAddressModeUI();
+  }
+
+  async function loadRegions() {
+    const regionSel = addrEl.region();
+    if (!regionSel) return;
+    resetSelect(regionSel, "Loading regions…", true);
+    resetSelect(addrEl.province(), "Select Region first", true);
+    resetSelect(addrEl.city(), "Select Province first", true);
+    resetSelect(addrEl.barangay(), "Select City / Municipality first", true);
+
+    try {
+      const regions = await fetchPSGC("/regions/");
+      const sorted = regions.slice().sort((a, b) => {
+        if (a.code === "130000000") return -1;
+        if (b.code === "130000000") return 1;
+        return String(a.code).localeCompare(String(b.code));
+      });
+      setSelectOptions(regionSel, sorted, "Select Region", (r) =>
+        r.regionName && r.regionName !== r.name ? r.regionName + " — " + r.name : r.name
+      );
+    } catch (err) {
+      enableManualFallback();
+    }
+  }
+
+  async function handleRegionChange() {
+    const regionCode = addrEl.region().value;
+    resetSelect(addrEl.province(), "Select Province", true);
+    resetSelect(addrEl.city(), "Select Province first", true);
+    resetSelect(addrEl.barangay(), "Select City / Municipality first", true);
+    composeFullAddress();
+
+    if (!regionCode) {
+      resetSelect(addrEl.province(), "Select Region first", true);
+      return;
+    }
+
+    resetSelect(addrEl.province(), "Loading provinces…", true);
+    try {
+      const provinces = await fetchPSGC("/regions/" + regionCode + "/provinces/");
+      if (provinces.length === 0) {
+        // Regions without provinces (e.g., NCR / Metro Manila)
+        const provLabel = regionCode === "130000000" ? "Metro Manila" : selectedOptionLabel(addrEl.region());
+        addrEl.province().innerHTML =
+          '<option value="NCR_METRO_MANILA" data-name="' + escapeHTML(provLabel) + '" selected>' +
+            escapeHTML(provLabel) +
+          "</option>";
+        addrEl.province().disabled = false;
+        clearError("addrProvince");
+        await loadCitiesForPath("/regions/" + regionCode + "/cities-municipalities/");
+      } else {
+        const sorted = provinces.slice().sort((a, b) => a.name.localeCompare(b.name));
+        setSelectOptions(addrEl.province(), sorted, "Select Province");
+      }
+      composeFullAddress();
+    } catch (err) {
+      enableManualFallback();
+    }
+  }
+
+  async function loadCitiesForPath(path) {
+    resetSelect(addrEl.city(), "Loading cities / municipalities…", true);
+    resetSelect(addrEl.barangay(), "Select City / Municipality first", true);
+    try {
+      const cities = await fetchPSGC(path);
+      const sorted = cities.slice().sort((a, b) => a.name.localeCompare(b.name));
+      setSelectOptions(addrEl.city(), sorted, "Select City / Municipality");
+      composeFullAddress();
+    } catch (err) {
+      enableManualFallback();
+    }
+  }
+
+  async function handleProvinceChange() {
+    const provinceCode = addrEl.province().value;
+    resetSelect(addrEl.city(), "Select Province first", true);
+    resetSelect(addrEl.barangay(), "Select City / Municipality first", true);
+    composeFullAddress();
+
+    if (!provinceCode || provinceCode === "NCR_METRO_MANILA") return;
+    await loadCitiesForPath("/provinces/" + provinceCode + "/cities-municipalities/");
+  }
+
+  async function handleCityChange() {
+    const cityCode = addrEl.city().value;
+    resetSelect(addrEl.barangay(), "Select City / Municipality first", true);
+    composeFullAddress();
+
+    if (!cityCode) return;
+    resetSelect(addrEl.barangay(), "Loading barangays…", true);
+    try {
+      const barangays = await fetchPSGC("/cities-municipalities/" + cityCode + "/barangays/");
+      const sorted = barangays.slice().sort((a, b) => a.name.localeCompare(b.name));
+      setSelectOptions(addrEl.barangay(), sorted, "Select Barangay");
+      composeFullAddress();
+    } catch (err) {
+      enableManualFallback();
+    }
+  }
+
+  function resetAddressSelector() {
+    if (addrEl.country()) addrEl.country().value = "Philippines";
+    syncAddressModeUI();
+    if (isPhDropdownMode()) {
+      loadRegions();
+    }
+    composeFullAddress();
+  }
+
+  function initAddressSelector() {
+    if (!addrEl.country()) return;
+
+    addrEl.country().addEventListener("change", () => {
+      syncAddressModeUI();
+      if (isPhDropdownMode() && addrEl.region().options.length <= 1) {
+        loadRegions();
+      }
+      validateField("addrCountry");
+    });
+
+    addrEl.region().addEventListener("change", () => {
+      handleRegionChange();
+      if (addrEl.region().closest(".form-group").classList.contains("invalid")) validateField("addrRegion");
+    });
+
+    addrEl.province().addEventListener("change", () => {
+      handleProvinceChange();
+      if (addrEl.province().closest(".form-group").classList.contains("invalid")) validateField("addrProvince");
+    });
+
+    addrEl.city().addEventListener("change", () => {
+      handleCityChange();
+      if (addrEl.city().closest(".form-group").classList.contains("invalid")) validateField("addrCity");
+    });
+
+    addrEl.barangay().addEventListener("change", () => {
+      composeFullAddress();
+      if (addrEl.barangay().closest(".form-group").classList.contains("invalid")) validateField("addrBarangay");
+    });
+
+    ["addrIntlRegion", "addrIntlCity", "addrStreet", "addrPostal"].forEach((id) => {
+      const input = $("#" + id);
+      if (!input) return;
+      input.addEventListener("input", () => {
+        if (id === "addrPostal" && addrEl.country().value === "Philippines") {
+          input.value = input.value.replace(/\D/g, "").slice(0, 4);
+        }
+        composeFullAddress();
+        if (input.closest(".form-group").classList.contains("invalid")) validateField(id);
+      });
+      input.addEventListener("blur", () => {
+        if (input.value.trim() !== "") validateField(id);
+      });
+    });
+
+    syncAddressModeUI();
+    loadRegions();
+  }
+
   /* ---------- Validation ---------- */
   function setError(field, msg) {
     const input = $("#" + field);
+    if (!input) return;
     const group = input.closest(".form-group");
-    group.classList.add("invalid");
+    if (group) group.classList.add("invalid");
     input.setAttribute("aria-invalid", "true");
     input.setAttribute("aria-describedby", field + "Error");
-    $("#" + field + "Error").textContent = msg;
+    const errEl = $("#" + field + "Error");
+    if (errEl) errEl.textContent = msg;
   }
 
   function clearError(field) {
     const input = $("#" + field);
+    if (!input) return;
     const group = input.closest(".form-group");
-    group.classList.remove("invalid");
+    if (group) group.classList.remove("invalid");
     input.removeAttribute("aria-invalid");
-    $("#" + field + "Error").textContent = "";
+    const errEl = $("#" + field + "Error");
+    if (errEl) errEl.textContent = "";
   }
 
   function validateField(field) {
-    const value = $("#" + field).value.trim();
+    const input = $("#" + field);
+    if (!input) return true;
+    const value = input.value.trim();
     switch (field) {
       case "fullName":
         if (value.length < 2) return setError(field, "Please enter your full name."), false;
+        break;
+      case "email":
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value))
+          return setError(field, "Please enter a valid email address."), false;
         break;
       case "mobile": {
         const digits = value.replace(/[\s-]/g, "");
@@ -556,13 +873,49 @@
           return setError(field, "Enter a valid PH mobile number (e.g. 09171234567)."), false;
         break;
       }
+      case "addrCountry":
+        if (!value) return setError(field, "Please select your country."), false;
+        break;
+      case "addrRegion":
+        if (isPhDropdownMode() && !value) return setError(field, "Please select your region."), false;
+        break;
+      case "addrProvince":
+        if (isPhDropdownMode() && !value) return setError(field, "Please select your province."), false;
+        break;
+      case "addrCity":
+        if (isPhDropdownMode() && !value) return setError(field, "Please select your city or municipality."), false;
+        break;
+      case "addrBarangay":
+        if (isPhDropdownMode() && !value) return setError(field, "Please select your barangay."), false;
+        break;
+      case "addrIntlRegion":
+        if (!isPhDropdownMode() && value.length < 2)
+          return setError(field, "Please enter your state, province, or region."), false;
+        break;
+      case "addrIntlCity":
+        if (!isPhDropdownMode() && value.length < 2)
+          return setError(field, "Please enter your city or town."), false;
+        break;
+      case "addrStreet":
+        if (value.length < 4)
+          return setError(field, "Please enter your street name, building, or house/unit number."), false;
+        break;
+      case "addrPostal": {
+        const isPh = addrEl.country() && addrEl.country().value === "Philippines";
+        if (isPh && !/^\d{4}$/.test(value))
+          return setError(field, "Enter a valid 4-digit PH postal code (e.g. 1100)."), false;
+        if (!isPh && value.length < 3)
+          return setError(field, "Please enter your postal / ZIP code."), false;
+        break;
+      }
       case "address":
-        if (value.length < 10) return setError(field, "Please enter your complete delivery address."), false;
+        if (composeFullAddress().length < 10)
+          return setError("addrStreet", "Please complete your delivery address."), false;
         break;
       case "gcashRef":
         if (selectedPayment() !== "gcash") break;
-        if (!/^\d{13}$/.test(value.replace(/\s/g, "")))
-          return setError(field, "Enter your 13-digit GCash reference number."), false;
+        if (!/^[A-Za-z0-9-]{6,30}$/.test(value.replace(/\s/g, "")))
+          return setError(field, "Enter your payment reference number (6–30 letters or numbers)."), false;
         break;
     }
     clearError(field);
@@ -570,12 +923,16 @@
   }
 
   function validateForm() {
-    const fields = ["fullName", "mobile", "address", "gcashRef"];
+    composeFullAddress();
+    const addressFields = isPhDropdownMode()
+      ? ["addrCountry", "addrRegion", "addrProvince", "addrCity", "addrBarangay", "addrStreet", "addrPostal"]
+      : ["addrCountry", "addrIntlRegion", "addrIntlCity", "addrStreet", "addrPostal"];
+    const fields = ["fullName", "email", "mobile"].concat(addressFields, ["gcashRef"]);
     let firstInvalid = null;
     fields.forEach((f) => {
       if (!validateField(f) && !firstInvalid) firstInvalid = f;
     });
-    if (firstInvalid) $("#" + firstInvalid).focus();
+    if (firstInvalid && $("#" + firstInvalid)) $("#" + firstInvalid).focus();
     return !firstInvalid;
   }
 
@@ -585,8 +942,9 @@
   // Maps server-side field names to the form input IDs
   const SERVER_FIELD_MAP = {
     customer_name: "fullName",
+    customer_email: "email",
     mobile_number: "mobile",
-    delivery_address: "address",
+    delivery_address: "addrStreet",
     gcash_reference: "gcashRef",
   };
 
@@ -616,17 +974,27 @@
     const data = new FormData(el.form);
     const totals = getTotals();
     const payment = selectedPayment();
+    const ok = await window.ltConfirm({
+      title: "Confirm Your Order",
+      message:
+        "Place this order for " +
+        peso(totals.total) +
+        "?\nPlease make sure your delivery address and payment details are correct.",
+      confirmText: "Yes, Place Order",
+    });
+    if (!ok) return;
     const gcashRef = String(data.get("gcashRef") || "").replace(/\s/g, "");
     const items = cart.map((i) => ({ id: i.id, size: i.size, qty: i.qty }));
 
     const payload = {
       customer_name: String(data.get("fullName") || "").trim(),
+      customer_email: String(data.get("email") || "").trim().toLowerCase(),
       mobile_number: String(data.get("mobile") || "").trim(),
-      delivery_address: String(data.get("address") || "").trim(),
+      delivery_address: composeFullAddress(),
       order_notes: String(data.get("notes") || "").trim(),
       items_json: items,
       total_amount: totals.total,
-      payment_method: payment === "gcash" ? "GCash" : "COD",
+      payment_method: payment === "gcash" ? "Online Payment" : "COD",
       gcash_reference: payment === "gcash" ? gcashRef : "",
     };
 
@@ -662,15 +1030,28 @@
 
       const order = {
         id: "#" + result.tracking_id,
+        trackingCode: String(result.tracking_id),
         name: payload.customer_name,
+        email: payload.customer_email,
         mobile: payload.mobile_number,
         address: payload.delivery_address,
         notes: payload.order_notes,
         payment:
-          payload.payment_method === "GCash"
-            ? "GCash (Ref. " + payload.gcash_reference + ")"
+          payload.payment_method !== "COD"
+            ? "Online Payment / InstaPay (Ref. " + payload.gcash_reference + ")"
             : "Cash on Delivery (COD)",
-        items: items,
+        items: items.map((i) => {
+          const p = findProduct(i.id);
+          const unitPrice = getVariant(p, i.size).price;
+          return {
+            id: i.id,
+            name: p ? p.name : i.id,
+            size: i.size,
+            qty: i.qty,
+            unitPrice: unitPrice,
+            lineTotal: unitPrice * i.qty,
+          };
+        }),
         totals: {
           subtotal: Number(result.subtotal),
           shipping: Number(result.shipping),
@@ -682,6 +1063,7 @@
         }),
       };
 
+      lastConfirmedOrder = order;
       showConfirmation(order);
 
       // Clear cart, reset form & refresh live stock after the order is saved
@@ -689,6 +1071,7 @@
       saveCart();
       renderCart();
       el.form.reset();
+      resetAddressSelector();
       updatePaymentUI();
       await loadProductsFromServer();
       renderProducts();
@@ -707,6 +1090,7 @@
     $("#confirmName").textContent = order.name.split(" ")[0] || "friend";
     $("#confirmId").textContent = order.id;
     $("#confirmFullName").textContent = order.name;
+    $("#confirmEmail").textContent = order.email || "—";
     $("#confirmMobile").textContent = order.mobile;
     $("#confirmAddress").textContent = order.address;
     $("#confirmNotes").textContent = order.notes || "—";
@@ -717,10 +1101,139 @@
     $("#confirmShipping").textContent = order.totals.shipping === 0 ? "FREE" : peso(order.totals.shipping);
     $("#confirmTotal").textContent = peso(order.totals.total);
 
+    if (el.receiptStatusNote) {
+      el.receiptStatusNote.hidden = true;
+      el.receiptStatusNote.textContent = "";
+    }
+
     el.checkoutView.hidden = true;
     el.confirmationView.hidden = false;
     $(".modal-dialog", el.modal).scrollTop = 0;
-    el.continueShopping.focus();
+    if (el.downloadReceiptBtn) el.downloadReceiptBtn.focus();
+    else el.continueShopping.focus();
+  }
+
+  /* ---------- Official Downloadable / Printable Receipt ---------- */
+  function buildReceiptHTML(order) {
+    const rows = order.items
+      .map(
+        (it) =>
+          "<tr>" +
+          "<td><strong>" + escapeHTML(it.name) + "</strong><br><span class='muted'>Size: " + escapeHTML(it.size) + "</span></td>" +
+          "<td class='num'>" + escapeHTML(it.qty) + "</td>" +
+          "<td class='num'>" + escapeHTML(peso(it.unitPrice)) + "</td>" +
+          "<td class='num'><strong>" + escapeHTML(peso(it.lineTotal)) + "</strong></td>" +
+          "</tr>"
+      )
+      .join("");
+
+    const shippingText = order.totals.shipping === 0 ? "FREE" : peso(order.totals.shipping);
+
+    return (
+      "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>" +
+      "<title>Official Receipt " + escapeHTML(order.id) + " — Leafs &amp; Thread</title>" +
+      "<style>" +
+      "*{box-sizing:border-box;margin:0;padding:0}" +
+      "body{font-family:'Segoe UI',Arial,sans-serif;background:#F4F1EA;color:#1E1E1E;padding:32px 16px;line-height:1.5}" +
+      ".sheet{max-width:700px;margin:0 auto;background:#FFFFFF;border:1px solid #DFD7C8;border-radius:14px;overflow:hidden;box-shadow:0 12px 30px rgba(30,30,30,.08)}" +
+      ".top{background:#4B5320;color:#F4F1EA;padding:28px 32px;display:flex;justify-content:space-between;align-items:flex-start;gap:16px}" +
+      ".brand h1{font-family:Georgia,serif;font-size:28px;font-weight:600;letter-spacing:.01em}" +
+      ".brand p{font-size:12px;opacity:.85;margin-top:4px}" +
+      ".badge{background:rgba(244,241,234,.15);border:1px solid rgba(244,241,234,.35);padding:8px 14px;border-radius:8px;text-align:right}" +
+      ".badge small{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.1em;opacity:.85}" +
+      ".badge strong{font-size:18px;letter-spacing:.04em}" +
+      ".body{padding:28px 32px}" +
+      ".grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:24px;padding-bottom:20px;border-bottom:1px solid #EAE3D5}" +
+      ".label{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#6E6B61;margin-bottom:4px;font-weight:600}" +
+      ".val{font-size:14px;margin-bottom:10px}" +
+      "table{width:100%;border-collapse:collapse;margin-bottom:20px}" +
+      "th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:#6E6B61;padding:10px 8px;border-bottom:2px solid #4B5320}" +
+      "td{padding:12px 8px;border-bottom:1px solid #EFEAE0;font-size:14px;vertical-align:top}" +
+      "th.num,td.num{text-align:right;white-space:nowrap}" +
+      ".muted{color:#6E6B61;font-size:12px}" +
+      ".totals{margin-left:auto;width:280px}" +
+      ".trow{display:flex;justify-content:space-between;padding:6px 0;font-size:14px}" +
+      ".trow.grand{border-top:2px solid #4B5320;margin-top:8px;padding-top:10px;font-size:18px;font-weight:700;color:#4B5320}" +
+      ".foot{background:#FAF7F0;padding:18px 32px;border-top:1px solid #EAE3D5;display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#6E6B61}" +
+      ".actions{text-align:center;margin:20px auto 0;max-width:700px}" +
+      ".btn{background:#4B5320;color:#fff;border:none;padding:10px 20px;border-radius:999px;font-size:13px;font-weight:600;cursor:pointer}" +
+      "@media print{body{background:#fff;padding:0}.sheet{box-shadow:none;border:none;border-radius:0}.actions{display:none}}" +
+      "</style></head><body>" +
+      "<div class='sheet'>" +
+      "<div class='top'>" +
+      "<div class='brand'><h1>Leafs &amp; Thread</h1><p>Woven by Nature, Made with Purpose · Official Order Receipt</p></div>" +
+      "<div class='badge'><small>Tracking ID</small><strong>" + escapeHTML(order.id) + "</strong></div>" +
+      "</div>" +
+      "<div class='body'>" +
+      "<div class='grid'>" +
+      "<div>" +
+      "<div class='label'>Billed &amp; Shipped To</div>" +
+      "<div class='val'><strong>" + escapeHTML(order.name) + "</strong><br>" +
+      escapeHTML(order.email) + "<br>" +
+      escapeHTML(order.mobile) + "<br>" +
+      escapeHTML(order.address) + "</div>" +
+      "</div>" +
+      "<div>" +
+      "<div class='label'>Order Date</div><div class='val'>" + escapeHTML(order.date) + "</div>" +
+      "<div class='label'>Payment Method</div><div class='val'>" + escapeHTML(order.payment) + "</div>" +
+      (order.notes ? "<div class='label'>Order Notes</div><div class='val'>" + escapeHTML(order.notes) + "</div>" : "") +
+      "</div>" +
+      "</div>" +
+      "<table><thead><tr><th>Item</th><th class='num'>Qty</th><th class='num'>Unit Price</th><th class='num'>Amount</th></tr></thead><tbody>" +
+      rows +
+      "</tbody></table>" +
+      "<div class='totals'>" +
+      "<div class='trow'><span>Subtotal</span><span>" + escapeHTML(peso(order.totals.subtotal)) + "</span></div>" +
+      "<div class='trow'><span>Shipping</span><span>" + escapeHTML(shippingText) + "</span></div>" +
+      "<div class='trow grand'><span>Total Paid / Due</span><span>" + escapeHTML(peso(order.totals.total)) + "</span></div>" +
+      "</div>" +
+      "</div>" +
+      "<div class='foot'><span>Thank you for supporting sustainable Philippine apparel.</span><span>Leafs &amp; Thread Apparel</span></div>" +
+      "</div>" +
+      "<div class='actions'><button class='btn' onclick='window.print()'>Print / Save as PDF</button></div>" +
+      "</body></html>"
+    );
+  }
+
+  function downloadReceipt() {
+    if (!lastConfirmedOrder) return;
+    const html = buildReceiptHTML(lastConfirmedOrder);
+    const win = window.open("", "_blank", "width=820,height=920");
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      win.focus();
+      setTimeout(() => {
+        try {
+          win.print();
+        } catch (e) {
+          /* user can click the Print / Save as PDF button manually */
+        }
+      }, 250);
+      return;
+    }
+
+    // Fallback if popup is blocked: download standalone HTML receipt file
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "Leafs-and-Thread-Receipt-" + (lastConfirmedOrder.trackingCode || "order") + ".html";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Receipt downloaded.");
+  }
+
+  function handleEmailReceipt() {
+    if (!lastConfirmedOrder || !el.receiptStatusNote) return;
+    el.receiptStatusNote.textContent =
+      "Email receipt queued for " +
+      lastConfirmedOrder.email +
+      " — live email delivery will activate once Gmail SMTP is configured in .env.";
+    el.receiptStatusNote.hidden = false;
   }
 
   /* ---------- Toast ---------- */
@@ -739,7 +1252,7 @@
   }
 
   function setupScrollSpy() {
-    const links = $$(".nav-link");
+    const links = $$('a.nav-link[href^="#"]');
     const sections = links
       .map((l) => document.querySelector(l.getAttribute("href")))
       .filter(Boolean);
@@ -844,11 +1357,14 @@
       closeCheckout();
       document.getElementById("shop").scrollIntoView({ behavior: "smooth" });
     });
+    if (el.downloadReceiptBtn) el.downloadReceiptBtn.addEventListener("click", downloadReceipt);
+    if (el.emailReceiptBtn) el.emailReceiptBtn.addEventListener("click", handleEmailReceipt);
 
     $$('input[name="payment"]', el.form).forEach((r) => r.addEventListener("change", updatePaymentUI));
 
-    ["fullName", "mobile", "address", "gcashRef"].forEach((f) => {
+    ["fullName", "email", "mobile", "gcashRef"].forEach((f) => {
       const input = $("#" + f);
+      if (!input) return;
       input.addEventListener("blur", () => {
         if (input.value.trim() !== "") validateField(f);
       });
@@ -858,8 +1374,44 @@
     });
 
     el.gcashRef.addEventListener("input", () => {
-      el.gcashRef.value = el.gcashRef.value.replace(/\D/g, "").slice(0, 13);
+      el.gcashRef.value = el.gcashRef.value.replace(/[^A-Za-z0-9-]/g, "").slice(0, 30);
     });
+
+    const copyBtn = $("#copyGcashNumber");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", async () => {
+        const numEl = $("#gcashAccountNumber");
+        const num = numEl ? numEl.textContent.trim() : "";
+        if (!num) return;
+        try {
+          await navigator.clipboard.writeText(num.replace(/[\s-]/g, ""));
+          showToast("GCash number copied: " + num);
+        } catch (err) {
+          showToast("GCash number: " + num);
+        }
+      });
+    }
+
+    // GCash QR popup lightbox
+    const qrLightbox = $("#qrLightbox");
+    const closeQrLightbox = $("#closeQrLightbox");
+    const openQrPopup = () => {
+      if (!qrLightbox) return;
+      qrLightbox.hidden = false;
+      if (closeQrLightbox) closeQrLightbox.focus();
+    };
+    const closeQrPopup = () => {
+      if (!qrLightbox || qrLightbox.hidden) return;
+      qrLightbox.hidden = true;
+      if (el.qrCode) el.qrCode.focus();
+    };
+    if (el.qrCode && qrLightbox) {
+      el.qrCode.addEventListener("click", openQrPopup);
+      if (closeQrLightbox) closeQrLightbox.addEventListener("click", closeQrPopup);
+      qrLightbox.addEventListener("click", (e) => {
+        if (e.target === qrLightbox) closeQrPopup();
+      });
+    }
 
     el.form.addEventListener("submit", placeOrder);
 
@@ -878,10 +1430,204 @@
     // Escape key
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
-      if (!el.modal.hidden) closeCheckout();
+      const qrLightbox = $("#qrLightbox");
+      const trackModal = $("#trackModal");
+      if (qrLightbox && !qrLightbox.hidden) {
+        qrLightbox.hidden = true;
+        if (el.qrCode) el.qrCode.focus();
+      } else if (trackModal && !trackModal.hidden) {
+        closeTrackOrder();
+      } else if (!el.modal.hidden) closeCheckout();
       else if (el.cartDrawer.classList.contains("open")) closeDrawer();
       else closeMobileNav();
     });
+
+    // Guest Order Tracker
+    const openTrackBtn = $("#openTrackOrder");
+    const footerTrackBtn = $("#footerTrackOrder");
+    const closeTrackBtn = $("#closeTrackModal");
+    const trackModal = $("#trackModal");
+    const trackForm = $("#trackForm");
+
+    if (openTrackBtn) {
+      openTrackBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        closeMobileNav();
+        openTrackOrder();
+      });
+    }
+    if (footerTrackBtn) {
+      footerTrackBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        openTrackOrder();
+      });
+    }
+    if (closeTrackBtn) closeTrackBtn.addEventListener("click", closeTrackOrder);
+    if (trackModal) {
+      trackModal.addEventListener("click", (e) => {
+        if (e.target === trackModal) closeTrackOrder();
+      });
+    }
+    if (trackForm) trackForm.addEventListener("submit", handleTrackSubmit);
+  }
+
+  /* ---------- Guest Order Tracker (No Sign-in Required) ---------- */
+  function openTrackOrder(prefillId) {
+    const trackModal = $("#trackModal");
+    const trackInput = $("#trackInput");
+    if (!trackModal) return;
+    trackModal.hidden = false;
+    document.body.classList.add("no-scroll");
+    if (prefillId && trackInput) {
+      trackInput.value = prefillId;
+      lookupTrackedOrder(prefillId);
+    } else if (trackInput) {
+      setTimeout(() => trackInput.focus(), 50);
+    }
+  }
+
+  function closeTrackOrder() {
+    const trackModal = $("#trackModal");
+    if (!trackModal) return;
+    trackModal.hidden = true;
+    document.body.classList.remove("no-scroll");
+  }
+
+  async function handleTrackSubmit(e) {
+    e.preventDefault();
+    const input = $("#trackInput");
+    const val = input ? input.value.trim() : "";
+    await lookupTrackedOrder(val);
+  }
+
+  async function lookupTrackedOrder(rawId) {
+    const errEl = $("#trackError");
+    const resultEl = $("#trackResult");
+    const btn = $("#trackSubmitBtn");
+    const cleaned = String(rawId || "").trim().replace(/^#/, "").toUpperCase();
+
+    if (errEl) errEl.textContent = "";
+    if (!/^LT-\d{4,10}$/.test(cleaned)) {
+      if (errEl) errEl.textContent = "Please enter a valid Tracking ID (e.g. LT-12345).";
+      if (resultEl) resultEl.hidden = true;
+      return;
+    }
+
+    if (window.location.protocol === "file:") {
+      if (errEl) errEl.textContent = "Please open the site through XAMPP (http://localhost/...) to track orders.";
+      return;
+    }
+
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Checking…";
+    }
+
+    try {
+      const res = await fetch("../api/track_order.php?tracking_id=" + encodeURIComponent(cleaned), {
+        headers: { Accept: "application/json" },
+      });
+      const data = await res.json();
+      if (!res.ok || !data || data.success !== true || !data.order) {
+        if (errEl) errEl.textContent = (data && data.message) || "Order not found.";
+        if (resultEl) resultEl.hidden = true;
+        return;
+      }
+      renderTrackedOrder(data.order);
+    } catch (err) {
+      if (errEl) errEl.textContent = "Cannot reach the server right now. Make sure XAMPP is running.";
+      if (resultEl) resultEl.hidden = true;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Track Order";
+      }
+    }
+  }
+
+  function renderTrackedOrder(order) {
+    const resultEl = $("#trackResult");
+    const banner = $("#trackStatusBanner");
+    const stepper = $("#trackStepper");
+    const status = order.order_status || "pending_verification";
+
+    const statusInfo = {
+      pending_verification: {
+        cls: "is-pending",
+        step: 1,
+        title: "Pending Payment Verification",
+        desc: "We received your order and reference number. Our manager is verifying your payment before preparing it for shipping.",
+      },
+      confirmed: {
+        cls: "is-verified",
+        step: 2,
+        title: "Payment Verified · Preparing for Shipment",
+        desc: "Your order has been accepted and is now being packed for dispatch.",
+      },
+      shipped: {
+        cls: "is-shipped",
+        step: 3,
+        title: "Shipped · On the Way",
+        desc: "Your package has been handed over to our courier and is on its way to your address.",
+      },
+      delivered: {
+        cls: "is-delivered",
+        step: 4,
+        title: "Delivered",
+        desc: "Your order has been delivered. Thank you for supporting sustainable fashion!",
+      },
+      rejected: {
+        cls: "is-rejected",
+        step: 0,
+        title: "Payment / Order Rejected",
+        desc: order.status_note || "Your payment reference number could not be verified. Please contact the store or place a new order.",
+      },
+    };
+
+    const meta = statusInfo[status] || statusInfo.pending_verification;
+    if (banner) {
+      banner.className = "track-status-banner " + meta.cls;
+      banner.innerHTML = "<strong>" + escapeHTML(meta.title) + "</strong>" + escapeHTML(meta.desc);
+    }
+
+    if (stepper) {
+      stepper.hidden = status === "rejected";
+      $$("li", stepper).forEach((li) => {
+        const s = Number(li.dataset.step);
+        li.classList.toggle("is-done", s < meta.step);
+        li.classList.toggle("is-active", s === meta.step);
+      });
+    }
+
+    $("#trackIdOut").textContent = "#" + order.tracking_id;
+    $("#trackNameOut").textContent = order.customer_name || "—";
+    const contactParts = [order.mobile_number, order.customer_email].filter(Boolean);
+    $("#trackContactOut").textContent = contactParts.join(" · ") || "—";
+    $("#trackAddressOut").textContent = order.delivery_address || "—";
+    $("#trackPaymentOut").textContent = order.payment_ref
+      ? order.payment_method + " (Ref. " + order.payment_ref + ")"
+      : order.payment_method || "—";
+    $("#trackDateOut").textContent = order.created_at
+      ? new Date(order.created_at.replace(" ", "T")).toLocaleString("en-PH", {
+          dateStyle: "medium",
+          timeStyle: "short",
+        })
+      : "—";
+
+    const items = Array.isArray(order.items) ? order.items : [];
+    $("#trackItemsOut").innerHTML = items
+      .map(
+        (it) =>
+          '<li class="summary-item"><span>' + escapeHTML(it.name || "Item") +
+          "<small>Size " + escapeHTML(it.size || "-") + " × " + escapeHTML(it.qty || 1) + "</small></span>" +
+          '<span class="summary-item-price">' + peso(it.line_total || 0) + "</span></li>"
+      )
+      .join("");
+    $("#trackSubtotalOut").textContent = peso(order.subtotal || 0);
+    $("#trackShippingOut").textContent = Number(order.shipping) === 0 ? "FREE" : peso(order.shipping);
+    $("#trackTotalOut").textContent = peso(order.total_amount || 0);
+
+    if (resultEl) resultEl.hidden = false;
   }
 
   /* ---------- Load live products from MySQL ---------- */
@@ -937,13 +1683,40 @@
     });
   }
 
+  /* ---------- Load public GCash payment config from .env ---------- */
+  async function loadPaymentConfig() {
+    if (window.location.protocol === "file:") return;
+    try {
+      const res = await fetch("../api/api_config.php", { headers: { Accept: "application/json" } });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || data.success !== true) return;
+      const nameEl = $("#gcashAccountName");
+      const numEl = $("#gcashAccountNumber");
+      if (nameEl && data.gcash_account_name) nameEl.textContent = data.gcash_account_name;
+      if (numEl && data.gcash_number) numEl.textContent = data.gcash_number;
+      if (data.gcash_qr_url) {
+        const qrUrl = resolveAssetUrl(data.gcash_qr_url);
+        const img = $("#gcashQrImg");
+        const lbImg = $("#qrLightboxImg");
+        const dlLink = $("#qrDownloadLink");
+        if (img) img.src = qrUrl;
+        if (lbImg) lbImg.src = qrUrl;
+        if (dlLink) dlLink.href = qrUrl;
+      }
+    } catch (e) {
+      /* keep fallback display if offline */
+    }
+  }
+
   /* ---------- Init ---------- */
   async function init() {
     el.year.textContent = new Date().getFullYear();
-    await loadProductsFromServer();
+    await Promise.all([loadProductsFromServer(), loadPaymentConfig()]);
     renderProducts();
     renderCart();
     buildQR();
+    initAddressSelector();
     bindEvents();
     setupScrollSpy();
     setupHeroReel();

@@ -90,6 +90,7 @@ $FREE_SHIPPING_MIN = 2500;
 
 /* ---------- Extract fields ---------- */
 $customerName    = clean_text($data['customer_name'] ?? '', 150);
+$customerEmail   = strtolower(clean_text($data['customer_email'] ?? '', 190));
 $mobileNumber    = clean_text($data['mobile_number'] ?? '', 20);
 $deliveryAddress = clean_text($data['delivery_address'] ?? '', 1000);
 $orderNotes      = clean_text($data['order_notes'] ?? '', 1000);
@@ -110,6 +111,12 @@ if ($customerName === '' || mb_strlen($customerName) < 2) {
     $errors['customer_name'] = 'Full name is required.';
 }
 
+if ($customerEmail === '') {
+    $errors['customer_email'] = 'Email address is required.';
+} elseif (!filter_var($customerEmail, FILTER_VALIDATE_EMAIL)) {
+    $errors['customer_email'] = 'Please enter a valid email address.';
+}
+
 $mobileDigits = preg_replace('/[\s-]/', '', $mobileNumber) ?? '';
 if ($mobileDigits === '') {
     $errors['mobile_number'] = 'Mobile number is required.';
@@ -121,15 +128,15 @@ if ($deliveryAddress === '' || mb_strlen($deliveryAddress) < 10) {
     $errors['delivery_address'] = 'Complete delivery address is required.';
 }
 
-if (!in_array($paymentMethod, ['COD', 'GCash'], true)) {
-    $errors['payment_method'] = 'Payment method must be "COD" or "GCash".';
+if (!in_array($paymentMethod, ['COD', 'GCash', 'Online Payment'], true)) {
+    $errors['payment_method'] = 'Payment method must be "COD" or "Online Payment".';
 }
 
-if ($paymentMethod === 'GCash') {
+if ($paymentMethod === 'GCash' || $paymentMethod === 'Online Payment') {
     if ($gcashReference === '') {
-        $errors['gcash_reference'] = 'GCash reference number is required for GCash payments.';
-    } elseif (!preg_match('/^\d{13}$/', $gcashReference)) {
-        $errors['gcash_reference'] = 'GCash reference number must be 13 digits.';
+        $errors['gcash_reference'] = 'Payment reference number is required for online payments.';
+    } elseif (!preg_match('/^[A-Za-z0-9-]{6,30}$/', $gcashReference)) {
+        $errors['gcash_reference'] = 'Payment reference number must be 6 to 30 letters or numbers.';
     }
 } else {
     $gcashReference = '';
@@ -209,12 +216,14 @@ $itemsJson = json_encode([
     'shipping' => $shipping,
 ], JSON_UNESCAPED_UNICODE);
 
+$initialStatus = ($paymentMethod === 'COD') ? 'confirmed' : 'pending_verification';
+
 $sql = 'INSERT INTO orders
-          (tracking_id, customer_name, mobile_number, delivery_address, order_notes,
-           items_json, total_amount, payment_method, gcash_reference)
+          (tracking_id, customer_name, customer_email, mobile_number, delivery_address, order_notes,
+           items_json, total_amount, payment_method, gcash_reference, order_status)
         VALUES
-          (:tracking_id, :customer_name, :mobile_number, :delivery_address, :order_notes,
-           :items_json, :total_amount, :payment_method, :gcash_reference)';
+          (:tracking_id, :customer_name, :customer_email, :mobile_number, :delivery_address, :order_notes,
+           :items_json, :total_amount, :payment_method, :gcash_reference, :order_status)';
 
 $stmt       = $pdo->prepare($sql);
 $lockProd   = $pdo->prepare('SELECT id, name, price, variants_json FROM products WHERE sku = :sku FOR UPDATE');
@@ -268,6 +277,7 @@ try {
             $stmt->execute([
                 ':tracking_id'      => $trackingId,
                 ':customer_name'    => $customerName,
+                ':customer_email'   => $customerEmail,
                 ':mobile_number'    => $mobileDigits,
                 ':delivery_address' => $deliveryAddress,
                 ':order_notes'      => $orderNotes !== '' ? $orderNotes : null,
@@ -275,6 +285,7 @@ try {
                 ':total_amount'     => number_format($serverTotal, 2, '.', ''),
                 ':payment_method'   => $paymentMethod,
                 ':gcash_reference'  => $gcashReference !== '' ? $gcashReference : null,
+                ':order_status'     => $initialStatus,
             ]);
             break; // success
         } catch (PDOException $e) {
@@ -300,6 +311,7 @@ try {
 respond(201, [
     'success'      => true,
     'tracking_id'  => $trackingId,
+    'order_status' => $initialStatus,
     'subtotal'     => $subtotal,
     'shipping'     => $shipping,
     'total_amount' => $serverTotal,
