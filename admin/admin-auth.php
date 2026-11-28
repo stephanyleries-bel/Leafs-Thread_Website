@@ -162,7 +162,13 @@ function h(string $value): string
           <span class="brand-sub">Manager Portal</span>
         </span>
       </a>
-      <a href="../index.html" class="portal-back-link">&lt;- Back to Role Selection</a>
+      <a href="../index.html" class="portal-back-link">
+        <svg class="ui-icon ui-icon-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M19 12H5"/>
+          <path d="M12 19l-7-7 7-7"/>
+        </svg>
+        <span>Back to Role Selection</span>
+      </a>
     </div>
   </header>
 
@@ -243,7 +249,18 @@ function h(string $value): string
         <?php endif; ?>
 
         <div class="auth-footer-note">
-          Shopping as a customer? <a href="../pages/shop.html">Go directly to the storefront (no login needed) -&gt;</a>
+          <p class="auth-footer-label">Shopping as a customer? No login needed.</p>
+          <a href="../pages/shop.html" class="auth-storefront-link">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M6 7h12l-1.2 12.2a2 2 0 0 1-2 1.8H9.2a2 2 0 0 1-2-1.8L6 7Z"/>
+              <path d="M9 9V6a3 3 0 0 1 6 0v3"/>
+            </svg>
+            <span>Continue to Storefront</span>
+            <svg class="ui-icon ui-icon-forward" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M5 12h14"/>
+              <path d="M12 5l7 7-7 7"/>
+            </svg>
+          </a>
         </div>
       </div>
     </div>

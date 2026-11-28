@@ -42,22 +42,42 @@ if (!is_array($data)) {
     respond(400, ['success' => false, 'message' => 'Invalid JSON request body.']);
 }
 
-/* ---------- Server-side product catalogue (source of truth for prices) ---------- */
+/* ---------- Server-side product catalogue (source of truth for prices & stock) ---------- */
 $CATALOGUE = [
-    'lt-001' => ['name' => 'Katsa Upcycled Button-Down Shirt', 'price' => 890.0],
-    'lt-002' => ['name' => 'Katsa Wide-Leg Statement Pants',   'price' => 1150.0],
+    'lt-001' => [
+        'name'     => 'Katsa Upcycled Button-Down Shirt',
+        'price'    => 890.0,
+        'variants' => [
+            'S'  => ['price' => 890.0, 'stock' => 10],
+            'M'  => ['price' => 890.0, 'stock' => 12],
+            'L'  => ['price' => 940.0, 'stock' => 8],
+            'XL' => ['price' => 990.0, 'stock' => 6],
+        ],
+    ],
+    'lt-002' => [
+        'name'     => 'Katsa Wide-Leg Statement Pants',
+        'price'    => 1150.0,
+        'variants' => [
+            'S'  => ['price' => 1150.0, 'stock' => 10],
+            'M'  => ['price' => 1150.0, 'stock' => 12],
+            'L'  => ['price' => 1200.0, 'stock' => 8],
+            'XL' => ['price' => 1250.0, 'stock' => 6],
+        ],
+    ],
 ];
 
 $pdo = get_db();
 try {
     ensure_portal_tables($pdo);
-    $prodRows = $pdo->query('SELECT sku, name, price FROM products')->fetchAll();
+    $prodRows = $pdo->query('SELECT sku, name, price, variants_json FROM products')->fetchAll();
     if (!empty($prodRows)) {
         $CATALOGUE = [];
         foreach ($prodRows as $row) {
+            $basePrice = (float)$row['price'];
             $CATALOGUE[(string)$row['sku']] = [
-                'name'  => (string)$row['name'],
-                'price' => (float)$row['price'],
+                'name'     => (string)$row['name'],
+                'price'    => $basePrice,
+                'variants' => normalize_product_variants($row['variants_json'] ?? null, $basePrice),
             ];
         }
     }
@@ -119,9 +139,10 @@ if ($clientTotal === null || $clientTotal === '' || !is_numeric($clientTotal) ||
     $errors['total_amount'] = 'Total amount is required.';
 }
 
-/* ---------- Validate items & recompute total on the server ---------- */
-$cleanItems = [];
-$subtotal   = 0;
+/* ---------- Validate items, stock & recompute total on the server ---------- */
+$cleanItems     = [];
+$subtotal       = 0;
+$requestedByKey = [];
 
 if (!is_array($items) || count($items) === 0) {
     $errors['items_json'] = 'Your cart is empty.';
@@ -136,7 +157,19 @@ if (!is_array($items) || count($items) === 0) {
             break;
         }
 
-        $price      = $CATALOGUE[$id]['price'];
+        $variant    = $CATALOGUE[$id]['variants'][$size] ?? ['price' => $CATALOGUE[$id]['price'], 'stock' => 0];
+        $availStock = (int)$variant['stock'];
+        $key        = $id . '|' . $size;
+        $requestedByKey[$key] = ($requestedByKey[$key] ?? 0) + $qty;
+
+        if ($requestedByKey[$key] > $availStock) {
+            $errors['items_json'] = $availStock <= 0
+                ? $CATALOGUE[$id]['name'] . ' (Size ' . $size . ') is currently out of stock.'
+                : 'Only ' . $availStock . ' left in stock for ' . $CATALOGUE[$id]['name'] . ' (Size ' . $size . ').';
+            break;
+        }
+
+        $price      = (float)$variant['price'];
         $lineTotal  = $price * $qty;
         $subtotal  += $lineTotal;
 
@@ -162,12 +195,12 @@ if (!isset($errors['total_amount']) && !isset($errors['items_json'])
 if (!empty($errors)) {
     respond(422, [
         'success' => false,
-        'message' => 'Please correct the highlighted fields.',
+        'message' => $errors['items_json'] ?? 'Please correct the highlighted fields.',
         'errors'  => $errors,
     ]);
 }
 
-/* ---------- Insert order ---------- */
+/* ---------- Insert order & deduct per-size stock atomically ---------- */
 $pdo = get_db();
 
 $itemsJson = json_encode([
@@ -183,38 +216,85 @@ $sql = 'INSERT INTO orders
           (:tracking_id, :customer_name, :mobile_number, :delivery_address, :order_notes,
            :items_json, :total_amount, :payment_method, :gcash_reference)';
 
-$stmt = $pdo->prepare($sql);
+$stmt       = $pdo->prepare($sql);
+$lockProd   = $pdo->prepare('SELECT id, name, price, variants_json FROM products WHERE sku = :sku FOR UPDATE');
+$updateProd = $pdo->prepare('UPDATE products SET variants_json = :variants WHERE id = :id');
 
-$trackingId = '';
+$trackingId  = '';
 $maxAttempts = 10;
 
-for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
-    $trackingId = 'LT-' . random_int(10000, 99999);
+try {
+    $pdo->beginTransaction();
 
-    try {
-        $stmt->execute([
-            ':tracking_id'      => $trackingId,
-            ':customer_name'    => $customerName,
-            ':mobile_number'    => $mobileDigits,
-            ':delivery_address' => $deliveryAddress,
-            ':order_notes'      => $orderNotes !== '' ? $orderNotes : null,
-            ':items_json'       => $itemsJson,
-            ':total_amount'     => number_format($serverTotal, 2, '.', ''),
-            ':payment_method'   => $paymentMethod,
-            ':gcash_reference'  => $gcashReference !== '' ? $gcashReference : null,
-        ]);
-        break; // success
-    } catch (PDOException $e) {
-        // 23000 = integrity constraint violation (duplicate tracking_id) -> retry
-        if ($e->getCode() === '23000' && $attempt < $maxAttempts) {
+    // Group deductions by SKU
+    $deductBySku = [];
+    foreach ($cleanItems as $ci) {
+        $sku = $ci['id'];
+        $sz  = $ci['size'];
+        $deductBySku[$sku][$sz] = ($deductBySku[$sku][$sz] ?? 0) + (int)$ci['qty'];
+    }
+
+    foreach ($deductBySku as $sku => $sizeQtyMap) {
+        $lockProd->execute([':sku' => $sku]);
+        $prodRow = $lockProd->fetch();
+        if (!$prodRow) {
             continue;
         }
-        error_log('[Leafs & Thread] Order insert failed: ' . $e->getMessage());
-        respond(500, [
-            'success' => false,
-            'message' => 'We could not save your order right now. Please try again.',
+        $variants = normalize_product_variants($prodRow['variants_json'] ?? null, (float)$prodRow['price']);
+        foreach ($sizeQtyMap as $sz => $q) {
+            if (($variants[$sz]['stock'] ?? 0) < $q) {
+                $pdo->rollBack();
+                $left = (int)($variants[$sz]['stock'] ?? 0);
+                respond(422, [
+                    'success' => false,
+                    'message' => $left <= 0
+                        ? $prodRow['name'] . ' (Size ' . $sz . ') just went out of stock.'
+                        : 'Only ' . $left . ' left in stock for ' . $prodRow['name'] . ' (Size ' . $sz . ').',
+                    'errors'  => ['items_json' => 'Insufficient stock.'],
+                ]);
+            }
+            $variants[$sz]['stock'] -= $q;
+        }
+        $updateProd->execute([
+            ':variants' => json_encode($variants),
+            ':id'       => (int)$prodRow['id'],
         ]);
     }
+
+    for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+        $trackingId = 'LT-' . random_int(10000, 99999);
+
+        try {
+            $stmt->execute([
+                ':tracking_id'      => $trackingId,
+                ':customer_name'    => $customerName,
+                ':mobile_number'    => $mobileDigits,
+                ':delivery_address' => $deliveryAddress,
+                ':order_notes'      => $orderNotes !== '' ? $orderNotes : null,
+                ':items_json'       => $itemsJson,
+                ':total_amount'     => number_format($serverTotal, 2, '.', ''),
+                ':payment_method'   => $paymentMethod,
+                ':gcash_reference'  => $gcashReference !== '' ? $gcashReference : null,
+            ]);
+            break; // success
+        } catch (PDOException $e) {
+            if ($e->getCode() === '23000' && $attempt < $maxAttempts) {
+                continue;
+            }
+            throw $e;
+        }
+    }
+
+    $pdo->commit();
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    error_log('[Leafs & Thread] Order insert/stock update failed: ' . $e->getMessage());
+    respond(500, [
+        'success' => false,
+        'message' => 'We could not save your order right now. Please try again.',
+    ]);
 }
 
 respond(201, [

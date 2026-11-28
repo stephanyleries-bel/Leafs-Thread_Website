@@ -192,6 +192,7 @@ function ensure_portal_tables(PDO $pdo): void
             sku            VARCHAR(32)   NOT NULL,
             name           VARCHAR(180)  NOT NULL,
             price          DECIMAL(10,2) NOT NULL,
+            variants_json  TEXT          NULL,
             tag            VARCHAR(80)   NOT NULL,
             badge          VARCHAR(40)   NULL,
             art            VARCHAR(40)   NOT NULL DEFAULT "shirt",
@@ -204,7 +205,10 @@ function ensure_portal_tables(PDO $pdo): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
     );
 
-    // Upgrade existing products table if created before image columns existed
+    // Upgrade existing products table if created before image or variants columns existed
+    if (!$pdo->query("SHOW COLUMNS FROM products LIKE 'variants_json'")->fetch()) {
+        $pdo->exec('ALTER TABLE products ADD COLUMN variants_json TEXT NULL AFTER price');
+    }
     if (!$pdo->query("SHOW COLUMNS FROM products LIKE 'image_url'")->fetch()) {
         $pdo->exec('ALTER TABLE products ADD COLUMN image_url VARCHAR(255) NULL AFTER art');
     }
@@ -223,11 +227,24 @@ function ensure_portal_tables(PDO $pdo): void
     }
 
     if ($totalProducts === 0) {
+        $shirtVariants = json_encode([
+            'S'  => ['price' => 890.0, 'stock' => 10],
+            'M'  => ['price' => 890.0, 'stock' => 12],
+            'L'  => ['price' => 940.0, 'stock' => 8],
+            'XL' => ['price' => 990.0, 'stock' => 6],
+        ]);
+        $pantsVariants = json_encode([
+            'S'  => ['price' => 1150.0, 'stock' => 10],
+            'M'  => ['price' => 1150.0, 'stock' => 12],
+            'L'  => ['price' => 1200.0, 'stock' => 8],
+            'XL' => ['price' => 1250.0, 'stock' => 6],
+        ]);
         $seed = [
             [
                 'lt-001',
                 'Katsa Upcycled Button-Down Shirt',
                 890.00,
+                $shirtVariants,
                 'Upcycled Katsa',
                 'Signature',
                 'shirt',
@@ -239,6 +256,7 @@ function ensure_portal_tables(PDO $pdo): void
                 'lt-002',
                 'Katsa Wide-Leg Statement Pants',
                 1150.00,
+                $pantsVariants,
                 'Reclaimed Flour Sack',
                 'Bestseller',
                 'trousers',
@@ -248,11 +266,56 @@ function ensure_portal_tables(PDO $pdo): void
             ],
         ];
         $stmt = $pdo->prepare(
-            'INSERT IGNORE INTO products (sku, name, price, tag, badge, art, image_url, back_image_url, description)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT IGNORE INTO products (sku, name, price, variants_json, tag, badge, art, image_url, back_image_url, description)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         foreach ($seed as $row) {
             $stmt->execute($row);
         }
     }
+
+    // Backfill variants_json for any existing products that don't have per-size pricing/stock yet
+    $missingVariants = $pdo->query('SELECT id, sku, price FROM products WHERE variants_json IS NULL OR variants_json = ""')->fetchAll();
+    if (!empty($missingVariants)) {
+        $updVar = $pdo->prepare('UPDATE products SET variants_json = :variants WHERE id = :id');
+        foreach ($missingVariants as $row) {
+            $base = (float)$row['price'];
+            $variants = [
+                'S'  => ['price' => $base,       'stock' => 10],
+                'M'  => ['price' => $base,       'stock' => 12],
+                'L'  => ['price' => $base + 50,  'stock' => 8],
+                'XL' => ['price' => $base + 100, 'stock' => 6],
+            ];
+            $updVar->execute([
+                ':variants' => json_encode($variants),
+                ':id'       => (int)$row['id'],
+            ]);
+        }
+    }
+}
+
+/**
+ * Returns a normalized S/M/L/XL variants map: [ 'S' => ['price' => float, 'stock' => int], ... ]
+ */
+function normalize_product_variants(?string $variantsJson, float $fallbackPrice): array
+{
+    $sizes = ['S', 'M', 'L', 'XL'];
+    $decoded = is_string($variantsJson) && $variantsJson !== '' ? json_decode($variantsJson, true) : null;
+    $out = [];
+
+    foreach ($sizes as $s) {
+        $entry = (is_array($decoded) && isset($decoded[$s]) && is_array($decoded[$s])) ? $decoded[$s] : [];
+        $price = isset($entry['price']) && is_numeric($entry['price']) && (float)$entry['price'] > 0
+            ? round((float)$entry['price'], 2)
+            : round($fallbackPrice, 2);
+        $stock = isset($entry['stock']) && is_numeric($entry['stock'])
+            ? max(0, (int)$entry['stock'])
+            : 10;
+        $out[$s] = [
+            'price' => $price,
+            'stock' => $stock,
+        ];
+    }
+
+    return $out;
 }

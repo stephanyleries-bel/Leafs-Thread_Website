@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS products (
   sku               VARCHAR(32)    NOT NULL,
   name              VARCHAR(180)   NOT NULL,
   price             DECIMAL(10,2)  NOT NULL,
+  variants_json     TEXT           NULL,
   tag               VARCHAR(80)    NOT NULL,
   badge             VARCHAR(40)    NULL,
   art               VARCHAR(40)    NOT NULL DEFAULT 'shirt',
@@ -54,6 +55,6 @@ CREATE TABLE IF NOT EXISTS products (
   UNIQUE KEY uq_product_sku (sku)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT IGNORE INTO products (sku, name, price, tag, badge, art, image_url, back_image_url, description) VALUES
-  ('lt-001', 'Katsa Upcycled Button-Down Shirt', 890.00, 'Upcycled Katsa', 'Signature', 'shirt', 'assets/products/katsa-shirt-front.jpg', 'assets/products/katsa-shirt-back.jpg', 'Crisp white short-sleeve collared button-down crafted from reclaimed katsa cotton, featuring aqua flour-sack sleeve accents, dark buttons, and our embroidered Leafs & Thread leaf patch.'),
-  ('lt-002', 'Katsa Wide-Leg Statement Pants', 1150.00, 'Reclaimed Flour Sack', 'Bestseller', 'trousers', 'assets/products/katsa-pants-front.jpg', 'assets/products/katsa-pants-back.jpg', 'Relaxed wide-leg trousers with an easy elastic waistband and aqua pocket trim up front — turning around to reveal bold vintage Wellington Flour Mills katsa graphics across the back.');
+INSERT IGNORE INTO products (sku, name, price, variants_json, tag, badge, art, image_url, back_image_url, description) VALUES
+  ('lt-001', 'Katsa Upcycled Button-Down Shirt', 890.00, '{"S":{"price":890,"stock":10},"M":{"price":890,"stock":12},"L":{"price":940,"stock":8},"XL":{"price":990,"stock":6}}', 'Upcycled Katsa', 'Signature', 'shirt', 'assets/products/katsa-shirt-front.jpg', 'assets/products/katsa-shirt-back.jpg', 'Crisp white short-sleeve collared button-down crafted from reclaimed katsa cotton, featuring aqua flour-sack sleeve accents, dark buttons, and our embroidered Leafs & Thread leaf patch.'),
+  ('lt-002', 'Katsa Wide-Leg Statement Pants', 1150.00, '{"S":{"price":1150,"stock":10},"M":{"price":1150,"stock":12},"L":{"price":1200,"stock":8},"XL":{"price":1250,"stock":6}}', 'Reclaimed Flour Sack', 'Bestseller', 'trousers', 'assets/products/katsa-pants-front.jpg', 'assets/products/katsa-pants-back.jpg', 'Relaxed wide-leg trousers with an easy elastic waistband and aqua pocket trim up front — turning around to reveal bold vintage Wellington Flour Mills katsa graphics across the back.');

@@ -74,6 +74,12 @@
       id: "lt-001",
       name: "Katsa Upcycled Button-Down Shirt",
       price: 890,
+      variants: {
+        S: { price: 890, stock: 10 },
+        M: { price: 890, stock: 12 },
+        L: { price: 940, stock: 8 },
+        XL: { price: 990, stock: 6 },
+      },
       tag: "Upcycled Katsa",
       badge: "Signature",
       art: "shirt",
@@ -85,6 +91,12 @@
       id: "lt-002",
       name: "Katsa Wide-Leg Statement Pants",
       price: 1150,
+      variants: {
+        S: { price: 1150, stock: 10 },
+        M: { price: 1150, stock: 12 },
+        L: { price: 1200, stock: 8 },
+        XL: { price: 1250, stock: 6 },
+      },
       tag: "Reclaimed Flour Sack",
       badge: "Bestseller",
       art: "trousers",
@@ -109,6 +121,24 @@
 
   const findProduct = (id) => PRODUCTS.find((p) => p.id === id);
 
+  const getVariant = (product, size) => {
+    if (!product) return { price: 0, stock: 0 };
+    const v = product.variants && product.variants[size];
+    if (v) {
+      return {
+        price: Number(v.price) || Number(product.price) || 0,
+        stock: Math.max(0, Number(v.stock) || 0),
+      };
+    }
+    return { price: Number(product.price) || 0, stock: 10 };
+  };
+
+  const stockLabel = (stock) => {
+    if (stock <= 0) return { text: "Out of stock", cls: "is-out" };
+    if (stock <= 3) return { text: "Only " + stock + " left", cls: "is-low" };
+    return { text: stock + " in stock", cls: "" };
+  };
+
   const resolveAssetUrl = (url) => {
     if (!url) return "";
     if (/^(https?:\/\/|\/|\.\.\/|data:)/i.test(url)) return url;
@@ -123,9 +153,15 @@
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed)
-        ? parsed.filter((i) => findProduct(i.id) && SIZES.includes(i.size) && i.qty > 0)
-        : [];
+      if (!Array.isArray(parsed)) return [];
+      return parsed.reduce((acc, i) => {
+        const p = findProduct(i.id);
+        if (!p || !SIZES.includes(i.size) || i.qty <= 0) return acc;
+        const { stock } = getVariant(p, i.size);
+        if (stock <= 0) return acc;
+        acc.push({ id: i.id, size: i.size, qty: Math.min(i.qty, stock) });
+        return acc;
+      }, []);
     } catch (e) {
       return [];
     }
@@ -140,7 +176,7 @@
   }
 
   function getTotals() {
-    const subtotal = cart.reduce((sum, item) => sum + findProduct(item.id).price * item.qty, 0);
+    const subtotal = cart.reduce((sum, item) => sum + getVariant(findProduct(item.id), item.size).price * item.qty, 0);
     const shipping = subtotal === 0 || subtotal >= FREE_SHIPPING_MIN ? 0 : SHIPPING_FEE;
     return { subtotal, shipping, total: subtotal + shipping };
   }
@@ -185,12 +221,25 @@
   /* ---------- Render: Products ---------- */
   function renderProducts() {
     el.productGrid.innerHTML = PRODUCTS.map((p) => {
-      const sizes = SIZES.map(
-        (s, i) =>
-          '<label class="size-option">' +
-          '<input type="radio" name="size-' + p.id + '" value="' + s + '"' + (i === 1 ? " checked" : "") + ">" +
+      // Default to M if in stock, otherwise first in-stock size, otherwise M
+      const defaultSize =
+        getVariant(p, "M").stock > 0
+          ? "M"
+          : SIZES.find((s) => getVariant(p, s).stock > 0) || "M";
+      const activeVar = getVariant(p, defaultSize);
+      const stockInfo = stockLabel(activeVar.stock);
+
+      const sizes = SIZES.map((s) => {
+        const v = getVariant(p, s);
+        const isOut = v.stock <= 0;
+        const checked = s === defaultSize ? " checked" : "";
+        const disabled = isOut ? " disabled" : "";
+        return (
+          '<label class="size-option' + (isOut ? " is-out" : "") + '" title="' + (isOut ? "Out of stock" : pesoShort(v.price) + " · " + v.stock + " in stock") + '">' +
+          '<input type="radio" name="size-' + p.id + '" value="' + s + '"' + checked + disabled + ">" +
           "<span>" + s + "</span></label>"
-      ).join("");
+        );
+      }).join("");
 
       const frontUrl = resolveAssetUrl(p.image_url);
       const backUrl = resolveAssetUrl(p.back_image_url);
@@ -199,6 +248,8 @@
           (backUrl ? ' data-back="' + escapeHTML(backUrl) + '"' : "") + ">" +
           (backUrl ? '<button type="button" class="view-toggle-btn" data-toggle-view="' + p.id + '">See Back View</button>' : "")
         : (ART[p.art] || ART.shirt);
+
+      const allOut = SIZES.every((s) => getVariant(p, s).stock <= 0);
 
       return (
         '<article class="product-card" data-id="' + p.id + '">' +
@@ -210,11 +261,16 @@
         '<span class="eco-tag">' + escapeHTML(p.tag) + "</span>" +
         '<h3 class="product-name">' + escapeHTML(p.name) + "</h3>" +
         '<p class="product-desc">' + escapeHTML(p.desc) + "</p>" +
+        '<div class="size-header">' +
         '<p class="size-label" id="size-label-' + p.id + '">Select Size</p>' +
+        '<span class="stock-status ' + stockInfo.cls + '" data-stock-status>' + stockInfo.text + "</span>" +
+        "</div>" +
         '<div class="size-selector" role="radiogroup" aria-labelledby="size-label-' + p.id + '">' + sizes + "</div>" +
         '<div class="product-footer">' +
-        '<span class="product-price">' + pesoShort(p.price) + "</span>" +
-        '<button type="button" class="btn-add" data-add="' + p.id + '">Add to Cart</button>' +
+        '<span class="product-price" data-product-price>' + pesoShort(activeVar.price) + "</span>" +
+        '<button type="button" class="btn-add" data-add="' + p.id + '"' + (allOut || activeVar.stock <= 0 ? " disabled" : "") + ">" +
+        (allOut ? "Out of Stock" : "Add to Cart") +
+        "</button>" +
         "</div></div></article>"
       );
     }).join("");
@@ -237,6 +293,7 @@
     el.cartItems.innerHTML = cart
       .map((item, index) => {
         const p = findProduct(item.id);
+        const unitPrice = getVariant(p, item.size).price;
         const thumbHTML = p.image_url
           ? '<img src="' + escapeHTML(resolveAssetUrl(p.image_url)) + '" alt="' + escapeHTML(p.name) + '">'
           : (ART[p.art] || ART.shirt);
@@ -247,7 +304,7 @@
           '<div class="cart-top">' +
           "<div>" +
           '<p class="cart-name">' + escapeHTML(p.name) + "</p>" +
-          '<p class="cart-meta">Size: <strong>' + item.size + "</strong> · " + pesoShort(p.price) + " each</p>" +
+          '<p class="cart-meta">Size: <strong>' + item.size + "</strong> · " + pesoShort(unitPrice) + " each</p>" +
           "</div>" +
           '<button type="button" class="cart-remove" data-remove="' + index + '" aria-label="Remove ' + escapeHTML(p.name) + ' size ' + item.size + '">Remove</button>' +
           "</div>" +
@@ -257,7 +314,7 @@
           '<span class="qty-value" aria-live="polite">' + item.qty + "</span>" +
           '<button type="button" class="qty-btn" data-inc="' + index + '" aria-label="Increase quantity">+</button>' +
           "</div>" +
-          '<span class="cart-line-total">' + peso(p.price * item.qty) + "</span>" +
+          '<span class="cart-line-total">' + peso(unitPrice * item.qty) + "</span>" +
           "</div></div></li>"
         );
       })
@@ -266,9 +323,23 @@
 
   /* ---------- Cart Actions ---------- */
   function addToCart(id, size) {
+    const p = findProduct(id);
+    if (!p) return false;
+    const { stock } = getVariant(p, size);
+    if (stock <= 0) {
+      showToast(p.name + " (" + size + ") is out of stock");
+      return false;
+    }
+
     const existing = cart.find((i) => i.id === id && i.size === size);
+    const nextQty = existing ? existing.qty + 1 : 1;
+    if (nextQty > stock) {
+      showToast("Only " + stock + " left in stock for size " + size);
+      return false;
+    }
+
     if (existing) {
-      existing.qty += 1;
+      existing.qty = nextQty;
     } else {
       cart.push({ id: id, size: size, qty: 1 });
     }
@@ -279,12 +350,20 @@
     void el.cartButton.offsetWidth; // restart animation
     el.cartButton.classList.add("bump");
 
-    showToast(findProduct(id).name + " (" + size + ") added to cart");
+    showToast(p.name + " (" + size + ") added to cart");
+    return true;
   }
 
   function changeQty(index, delta) {
     const item = cart[index];
     if (!item) return;
+    if (delta > 0) {
+      const { stock } = getVariant(findProduct(item.id), item.size);
+      if (item.qty + delta > stock) {
+        showToast("Only " + stock + " left in stock for size " + item.size);
+        return;
+      }
+    }
     item.qty += delta;
     if (item.qty <= 0) cart.splice(index, 1);
     saveCart();
@@ -346,10 +425,11 @@
     return items
       .map((item) => {
         const p = findProduct(item.id);
+        const unitPrice = getVariant(p, item.size).price;
         return (
           '<li class="summary-item"><span>' + escapeHTML(p.name) +
           "<small>Size " + item.size + " × " + item.qty + "</small></span>" +
-          '<span class="summary-item-price">' + peso(p.price * item.qty) + "</span></li>"
+          '<span class="summary-item-price">' + peso(unitPrice * item.qty) + "</span></li>"
         );
       })
       .join("");
@@ -604,12 +684,14 @@
 
       showConfirmation(order);
 
-      // Clear cart & reset form only after the order is saved
+      // Clear cart, reset form & refresh live stock after the order is saved
       cart = [];
       saveCart();
       renderCart();
       el.form.reset();
       updatePaymentUI();
+      await loadProductsFromServer();
+      renderProducts();
     } catch (err) {
       const message =
         err instanceof TypeError
@@ -681,6 +763,32 @@
 
   /* ---------- Event Wiring ---------- */
   function bindEvents() {
+    // Update displayed price & stock when shopper switches size
+    el.productGrid.addEventListener("change", (e) => {
+      const radio = e.target.closest('input[type="radio"][name^="size-"]');
+      if (!radio) return;
+      const card = radio.closest(".product-card");
+      if (!card) return;
+      const p = findProduct(card.dataset.id);
+      if (!p) return;
+
+      const v = getVariant(p, radio.value);
+      const info = stockLabel(v.stock);
+      const priceEl = $("[data-product-price]", card);
+      const stockEl = $("[data-stock-status]", card);
+      const addBtn = $("[data-add]", card);
+
+      if (priceEl) priceEl.textContent = pesoShort(v.price);
+      if (stockEl) {
+        stockEl.textContent = info.text;
+        stockEl.className = "stock-status " + info.cls;
+      }
+      if (addBtn) {
+        addBtn.disabled = v.stock <= 0;
+        addBtn.textContent = v.stock <= 0 ? "Out of Stock" : "Add to Cart";
+      }
+    });
+
     // Product card interactions (Front/Back view toggle + Add to cart)
     el.productGrid.addEventListener("click", (e) => {
       const toggleBtn = e.target.closest("[data-toggle-view]");
@@ -697,12 +805,12 @@
       }
 
       const btn = e.target.closest("[data-add]");
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       const id = btn.getAttribute("data-add");
       const card = btn.closest(".product-card");
       const sizeInput = $('input[name="size-' + id + '"]:checked', card);
       const size = sizeInput ? sizeInput.value : "M";
-      addToCart(id, size);
+      if (!addToCart(id, size)) return;
 
       btn.classList.add("added");
       btn.textContent = "Added ✓";
@@ -792,6 +900,43 @@
     }
   }
 
+  /* ---------- Hero 2-Video Featured Reel ---------- */
+  function setupHeroReel() {
+    const video = $("#heroVideo");
+    const switcher = $("#heroReelSwitcher");
+    if (!video || !switcher) return;
+
+    const reels = [
+      { src: "../assets/media/commercial-1.mp4", poster: "../assets/products/katsa-shirt-front.jpg" },
+      { src: "../assets/media/commercial-2.mp4", poster: "../assets/products/katsa-pants-back.jpg" },
+    ];
+    const buttons = $$("[data-reel]", switcher);
+    let current = 0;
+
+    function playReel(index) {
+      current = (index + reels.length) % reels.length;
+      const reel = reels[current];
+      video.poster = reel.poster;
+      video.src = reel.src;
+      video.load();
+      video.play().catch(() => {});
+
+      buttons.forEach((btn, i) => {
+        const isActive = i === current;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-selected", String(isActive));
+      });
+    }
+
+    video.addEventListener("ended", () => playReel(current + 1));
+
+    switcher.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-reel]");
+      if (!btn) return;
+      playReel(Number(btn.dataset.reel));
+    });
+  }
+
   /* ---------- Init ---------- */
   async function init() {
     el.year.textContent = new Date().getFullYear();
@@ -801,6 +946,7 @@
     buildQR();
     bindEvents();
     setupScrollSpy();
+    setupHeroReel();
   }
 
   if (document.readyState === "loading") {

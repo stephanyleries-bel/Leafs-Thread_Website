@@ -131,7 +131,6 @@ try {
             $flashError = 'Security token mismatch. Please try again.';
         } elseif ($action === 'add_product') {
             $name  = trim((string)($_POST['name'] ?? ''));
-            $price = (float)($_POST['price'] ?? 0);
             $tag   = trim((string)($_POST['tag'] ?? ''));
             $badge = trim((string)($_POST['badge'] ?? ''));
             $art   = (string)($_POST['art'] ?? 'shirt');
@@ -141,15 +140,35 @@ try {
                 $art = 'shirt';
             }
 
+            $rawPrices = is_array($_POST['size_price'] ?? null) ? $_POST['size_price'] : [];
+            $rawStocks = is_array($_POST['size_stock'] ?? null) ? $_POST['size_stock'] : [];
+            $variants  = [];
+            $variantErr = '';
+
+            foreach (['S', 'M', 'L', 'XL'] as $sz) {
+                $szPrice = isset($rawPrices[$sz]) && is_numeric($rawPrices[$sz]) ? round((float)$rawPrices[$sz], 2) : 0.0;
+                $szStock = isset($rawStocks[$sz]) && is_numeric($rawStocks[$sz]) ? (int)$rawStocks[$sz] : -1;
+                if ($szPrice <= 0 || $szPrice > 999999) {
+                    $variantErr = 'Please enter a valid price (₱) for size ' . $sz . '.';
+                    break;
+                }
+                if ($szStock < 0 || $szStock > 99999) {
+                    $variantErr = 'Please enter a valid stock count (0 or more) for size ' . $sz . '.';
+                    break;
+                }
+                $variants[$sz] = ['price' => $szPrice, 'stock' => $szStock];
+            }
+
             if (mb_strlen($name) < 2) {
                 $flashError = 'Product name must be at least 2 characters.';
-            } elseif ($price <= 0 || $price > 999999) {
-                $flashError = 'Please enter a valid price in Philippine Pesos.';
+            } elseif ($variantErr !== '') {
+                $flashError = $variantErr;
             } elseif ($tag === '') {
                 $flashError = 'Please enter an eco-fabric tag (e.g. Upcycled Katsa).';
             } elseif (mb_strlen($desc) < 10) {
                 $flashError = 'Please enter a short description (at least 10 characters).';
             } else {
+                $minPrice = min(array_column($variants, 'price'));
                 $nextNum = (int)$pdo->query('SELECT COALESCE(MAX(id), 0) + 1 FROM products')->fetchColumn();
                 $sku = sprintf('lt-%03d', $nextNum);
                 $checkSku = $pdo->prepare('SELECT id FROM products WHERE sku = :sku LIMIT 1');
@@ -176,13 +195,14 @@ try {
                     $flashError = 'Please upload a picture of the product.';
                 } else {
                     $stmt = $pdo->prepare(
-                        'INSERT INTO products (sku, name, price, tag, badge, art, image_url, back_image_url, description)
-                         VALUES (:sku, :name, :price, :tag, :badge, :art, :image_url, :back_image_url, :description)'
+                        'INSERT INTO products (sku, name, price, variants_json, tag, badge, art, image_url, back_image_url, description)
+                         VALUES (:sku, :name, :price, :variants_json, :tag, :badge, :art, :image_url, :back_image_url, :description)'
                     );
                     $stmt->execute([
                         ':sku'            => $sku,
                         ':name'           => mb_substr($name, 0, 180),
-                        ':price'          => number_format($price, 2, '.', ''),
+                        ':price'          => number_format($minPrice, 2, '.', ''),
+                        ':variants_json'  => json_encode($variants),
                         ':tag'            => mb_substr($tag, 0, 80),
                         ':badge'          => mb_substr($badge, 0, 40),
                         ':art'            => $art,
@@ -193,6 +213,41 @@ try {
 
                     $flashSuccess = 'Added "' . $name . '" (' . $sku . ') to the live storefront catalog!';
                 }
+            }
+        } elseif ($action === 'update_variants') {
+            $productId = (int)($_POST['product_id'] ?? 0);
+            $rawPrices = is_array($_POST['size_price'] ?? null) ? $_POST['size_price'] : [];
+            $rawStocks = is_array($_POST['size_stock'] ?? null) ? $_POST['size_stock'] : [];
+            $variants  = [];
+            $variantErr = '';
+
+            foreach (['S', 'M', 'L', 'XL'] as $sz) {
+                $szPrice = isset($rawPrices[$sz]) && is_numeric($rawPrices[$sz]) ? round((float)$rawPrices[$sz], 2) : 0.0;
+                $szStock = isset($rawStocks[$sz]) && is_numeric($rawStocks[$sz]) ? (int)$rawStocks[$sz] : -1;
+                if ($szPrice <= 0 || $szPrice > 999999) {
+                    $variantErr = 'Please enter a valid price (₱) for size ' . $sz . '.';
+                    break;
+                }
+                if ($szStock < 0 || $szStock > 99999) {
+                    $variantErr = 'Please enter a valid stock count (0 or more) for size ' . $sz . '.';
+                    break;
+                }
+                $variants[$sz] = ['price' => $szPrice, 'stock' => $szStock];
+            }
+
+            if ($productId <= 0) {
+                $flashError = 'Invalid product selected.';
+            } elseif ($variantErr !== '') {
+                $flashError = $variantErr;
+            } else {
+                $minPrice = min(array_column($variants, 'price'));
+                $upd = $pdo->prepare('UPDATE products SET price = :price, variants_json = :variants WHERE id = :id');
+                $upd->execute([
+                    ':price'    => number_format($minPrice, 2, '.', ''),
+                    ':variants' => json_encode($variants),
+                    ':id'       => $productId,
+                ]);
+                $flashSuccess = 'Updated per-size pricing and stock.';
             }
         } elseif ($action === 'delete_product') {
             $productId = (int)($_POST['product_id'] ?? 0);
@@ -445,10 +500,31 @@ function peso(float $amount): string
                 </div>
               </div>
 
+              <div class="form-group">
+                <label>Price (₱) &amp; Stock per Size <span class="req">*</span></label>
+                <div class="variant-grid">
+                  <div class="variant-grid-head">
+                    <span>Size</span>
+                    <span>Price (₱)</span>
+                    <span>Stock</span>
+                  </div>
+                  <?php
+                    $defaultNewPrices = ['S' => '890', 'M' => '890', 'L' => '940', 'XL' => '990'];
+                    foreach (['S', 'M', 'L', 'XL'] as $sz):
+                  ?>
+                    <div class="variant-grid-row">
+                      <span class="variant-size-tag"><?= $sz ?></span>
+                      <input type="number" name="size_price[<?= $sz ?>]" min="1" step="0.01" value="<?= $defaultNewPrices[$sz] ?>" placeholder="890" aria-label="Price for size <?= $sz ?>" required>
+                      <input type="number" name="size_stock[<?= $sz ?>]" min="0" step="1" value="10" placeholder="10" aria-label="Stock for size <?= $sz ?>" required>
+                    </div>
+                  <?php endforeach; ?>
+                </div>
+              </div>
+
               <div class="admin-form-row">
                 <div class="form-group">
-                  <label for="prodPrice">Price (₱) <span class="req">*</span></label>
-                  <input type="number" id="prodPrice" name="price" min="1" step="0.01" placeholder="890" required>
+                  <label for="prodTag">Eco-Fabric Tag <span class="req">*</span></label>
+                  <input type="text" id="prodTag" name="tag" placeholder="e.g. Upcycled Katsa" required>
                 </div>
 
                 <div class="form-group">
@@ -461,16 +537,9 @@ function peso(float $amount): string
                 </div>
               </div>
 
-              <div class="admin-form-row">
-                <div class="form-group">
-                  <label for="prodTag">Eco-Fabric Tag <span class="req">*</span></label>
-                  <input type="text" id="prodTag" name="tag" placeholder="e.g. Upcycled Katsa" required>
-                </div>
-
-                <div class="form-group">
-                  <label for="prodBadge">Badge <span class="optional">(optional)</span></label>
-                  <input type="text" id="prodBadge" name="badge" placeholder="e.g. New, Limited">
-                </div>
+              <div class="form-group">
+                <label for="prodBadge">Badge <span class="optional">(optional)</span></label>
+                <input type="text" id="prodBadge" name="badge" placeholder="e.g. New, Limited">
               </div>
 
               <div class="form-group">
@@ -504,6 +573,15 @@ function peso(float $amount): string
                   </thead>
                   <tbody>
                     <?php foreach ($products as $p): ?>
+                      <?php
+                        $pVariants = normalize_product_variants($p['variants_json'] ?? null, (float)$p['price']);
+                        $pPrices   = array_column($pVariants, 'price');
+                        $pMin      = min($pPrices);
+                        $pMax      = max($pPrices);
+                        $priceLabel = ($pMax > $pMin)
+                            ? '₱' . number_format($pMin, 0) . ' – ₱' . number_format($pMax, 0)
+                            : peso($pMin);
+                      ?>
                       <tr>
                         <td>
                           <?php if (!empty($p['image_url'])): ?>
@@ -521,8 +599,39 @@ function peso(float $amount): string
                               · <span class="mini-pill"><?= h((string)$p['badge']) ?></span>
                             <?php endif; ?>
                           </div>
+                          <div class="stock-pills">
+                            <?php foreach (['S', 'M', 'L', 'XL'] as $sz): ?>
+                              <?php $stQty = (int)$pVariants[$sz]['stock']; ?>
+                              <span class="stock-pill<?= $stQty === 0 ? ' stock-pill-out' : ($stQty <= 3 ? ' stock-pill-low' : '') ?>" title="Size <?= $sz ?>: ₱<?= number_format((float)$pVariants[$sz]['price'], 2) ?>">
+                                <?= $sz ?>: <?= $stQty ?>
+                              </span>
+                            <?php endforeach; ?>
+                          </div>
+                          <details class="variant-editor">
+                            <summary>Edit stock &amp; prices</summary>
+                            <form method="POST" action="admin.php#products" class="variant-edit-form">
+                              <input type="hidden" name="action" value="update_variants">
+                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                              <input type="hidden" name="product_id" value="<?= (int)$p['id'] ?>">
+                              <div class="variant-grid variant-grid-compact">
+                                <div class="variant-grid-head">
+                                  <span>Size</span>
+                                  <span>Price (₱)</span>
+                                  <span>Stock</span>
+                                </div>
+                                <?php foreach (['S', 'M', 'L', 'XL'] as $sz): ?>
+                                  <div class="variant-grid-row">
+                                    <span class="variant-size-tag"><?= $sz ?></span>
+                                    <input type="number" name="size_price[<?= $sz ?>]" min="1" step="0.01" value="<?= h((string)$pVariants[$sz]['price']) ?>" required>
+                                    <input type="number" name="size_stock[<?= $sz ?>]" min="0" step="1" value="<?= (int)$pVariants[$sz]['stock'] ?>" required>
+                                  </div>
+                                <?php endforeach; ?>
+                              </div>
+                              <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
+                            </form>
+                          </details>
                         </td>
-                        <td><strong><?= h(peso((float)$p['price'])) ?></strong></td>
+                        <td><strong><?= h($priceLabel) ?></strong></td>
                         <td>
                           <form method="POST" action="admin.php#products" onsubmit="return confirm('Remove this product from the storefront?');">
                             <input type="hidden" name="action" value="delete_product">
