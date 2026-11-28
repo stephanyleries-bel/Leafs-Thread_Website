@@ -1,5 +1,5 @@
 # Block direct browser access to sensitive files in Apache/XAMPP
-<FilesMatch "^(\.env|\.env\.example|database\.sql|\.gitignore)$">
+<FilesMatch "^(\.env|\.env\.example|database\.sql|db\.php|\.gitignore)$">
     Require all denied
 </FilesMatch>
 

@@ -19,7 +19,7 @@ if (empty($_SESSION['admin_id'])) {
     exit;
 }
 
-require_once __DIR__ . '/db.php';
+require_once dirname(__DIR__) . '/config/db.php';
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -84,7 +84,7 @@ function save_product_image(array $file, string $prefix, ?string &$errorMsg): ?s
         return null;
     }
 
-    $uploadDir = __DIR__ . '/assets/products';
+    $uploadDir = dirname(__DIR__) . '/assets/products';
     if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true) && !is_dir($uploadDir)) {
         $errorMsg = 'Could not create assets/products directory.';
         return null;
@@ -272,13 +272,13 @@ function peso(float $amount): string
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Manager Dashboard | Leafs &amp; Thread</title>
 
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/png" href="../assets/logo.png">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400;1,600&family=DM+Sans:wght@400;500&family=Roboto:wght@500;700&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="../assets/css/style.css">
 </head>
 <body class="admin-page">
 
@@ -286,7 +286,7 @@ function peso(float $amount): string
   <header class="navbar admin-navbar">
     <nav class="nav-container" aria-label="Manager navigation">
       <a href="admin.php" class="brand">
-        <img src="assets/logo.png" alt="Leafs &amp; Thread logo" class="brand-icon">
+        <img src="../assets/logo.png" alt="Leafs &amp; Thread logo" class="brand-icon">
         <span class="brand-lockup">
           <span class="brand-text">Leafs <em>&amp;</em> Thread</span>
           <span class="brand-sub">Manager Dashboard</span>
@@ -298,7 +298,7 @@ function peso(float $amount): string
           <strong><?= h($adminName) ?></strong>
           <span class="role-badge<?= $isMainManager ? ' role-badge-main' : '' ?>"><?= h($adminRole) ?></span>
         </span>
-        <a href="shop.html" class="btn btn-outline btn-sm">View Storefront</a>
+        <a href="../pages/shop.html" class="btn btn-outline btn-sm">View Storefront</a>
         <a href="admin-logout.php" class="btn btn-primary btn-sm">Log Out</a>
       </div>
     </nav>
@@ -312,7 +312,7 @@ function peso(float $amount): string
           <p class="eyebrow">Operations Overview</p>
           <h1>Store <em>Dashboard</em></h1>
         </div>
-        <a href="index.html" class="portal-back-link">Role Selection Portal</a>
+        <a href="../index.html" class="portal-back-link">Role Selection Portal</a>
       </header>
 
       <?php if ($flashSuccess !== ''): ?>
@@ -507,7 +507,8 @@ function peso(float $amount): string
                       <tr>
                         <td>
                           <?php if (!empty($p['image_url'])): ?>
-                            <img src="<?= h((string)$p['image_url']) ?>" alt="<?= h((string)$p['name']) ?>" class="admin-thumb">
+                            <?php $imgSrc = preg_match('#^(https?://|/|\.\./)#i', (string)$p['image_url']) ? (string)$p['image_url'] : '../' . ltrim((string)$p['image_url'], '/'); ?>
+                            <img src="<?= h($imgSrc) ?>" alt="<?= h((string)$p['name']) ?>" class="admin-thumb">
                           <?php else: ?>
                             <code><?= h((string)$p['sku']) ?></code>
                           <?php endif; ?>

@@ -18,9 +18,9 @@ Customers can browse garments, pick sizes, manage their cart, and place orders d
 
 ## Key Features
 - **Role-Selection Landing Page (`index.html`):** Visitors choose whether to continue as a **Customer** (straight to the storefront) or a **Manager** (to the Manager Log In / Sign Up portal).
-- **No Login / Guest Checkout (`shop.html`):** Frictionless ordering directly from the cart drawer for customers.
-- **Manager Authentication & Dashboard (`admin-auth.php`, `admin.php`):** Secure PHP session login & sign-up (`password_hash` / `password_verify` + CSRF protection) where managers can publish/remove products in the live storefront catalog and review customer orders.
-- **Product Catalog (KATSA & Essentials):** Responsive product grid synced with MySQL (`api_products.php`), with eco-fabric tags, size selectors (`S`, `M`, `L`, `XL`), and prices in Philippine Pesos (`₱`).
+- **No Login / Guest Checkout (`pages/shop.html`):** Frictionless ordering directly from the cart drawer for customers.
+- **Manager Authentication & Dashboard (`admin/admin-auth.php`, `admin/admin.php`):** Secure PHP session login & sign-up (`password_hash` / `password_verify` + CSRF protection) where managers can publish/remove products in the live storefront catalog and review customer orders.
+- **Product Catalog (KATSA & Essentials):** Responsive product grid synced with MySQL (`api/api_products.php`), with eco-fabric tags, size selectors (`S`, `M`, `L`, `XL`), and prices in Philippine Pesos (`₱`).
 - **Persistent Slide-Out Cart:** Add, remove, and adjust item quantities with automatic subtotal calculation saved in `localStorage`.
 - **Payment Methods:**
   - **Cash on Delivery (COD)**
@@ -51,23 +51,32 @@ Customers can browse garments, pick sizes, manage their cart, and place orders d
 ## Project Structure
 ```text
 Leafs-Thread_Website/
+├── admin/
+│   ├── admin-auth.php       # Manager Log In & Sign Up portal
+│   ├── admin.php            # Protected Manager Dashboard (products & orders)
+│   └── admin-logout.php     # Manager session logout
+├── api/
+│   ├── api_products.php     # JSON GET endpoint returning live products from MySQL
+│   └── place_order.php      # JSON POST endpoint for validating & saving orders
 ├── assets/
-│   └── logo.png          # Leafs & Thread transparent brand logo
-├── index.html            # Role-selection landing page (Customer vs Manager)
-├── shop.html             # Customer storefront, cart drawer, and checkout modal
-├── admin-auth.php        # Manager Log In & Sign Up portal
-├── admin.php             # Protected Manager Dashboard (products & orders)
-├── admin-logout.php      # Manager session logout
-├── api_products.php      # JSON GET endpoint returning live products from MySQL
-├── style.css             # Responsive styles and brand design tokens
-├── script.js             # Cart state, live product fetch, validation, and checkout
-├── db.php                # .env loader, PDO connection, and schema bootstrap
-├── place_order.php       # JSON POST endpoint for validating & saving orders
-├── database.sql          # MySQL schema (orders, admins, and products tables)
-├── .env.example          # Environment configuration template
-├── .env                  # Local environment secrets (ignored by Git)
-├── .htaccess             # Blocks direct web access to .env and .sql files
-└── .gitignore            # Git ignore rules
+│   ├── css/
+│   │   └── style.css        # Responsive styles and brand design tokens
+│   ├── js/
+│   │   └── script.js        # Cart state, live product fetch, validation, and checkout
+│   ├── media/               # Campaign videos and media
+│   ├── products/            # Product photos
+│   └── logo.png             # Leafs & Thread transparent brand logo
+├── config/
+│   └── db.php               # .env loader, PDO connection, and schema bootstrap
+├── database/
+│   └── database.sql         # MySQL schema (orders, admins, and products tables)
+├── pages/
+│   └── shop.html            # Customer storefront, cart drawer, and checkout modal
+├── index.html               # Role-selection landing page (Customer vs Manager)
+├── .env.example             # Environment configuration template
+├── .env                     # Local environment secrets (ignored by Git)
+├── .htaccess                # Blocks direct web access to .env, .sql, and db.php
+└── .gitignore               # Git ignore rules
 ```
 
 ---
@@ -99,7 +108,7 @@ DB_CHARSET=utf8mb4
 
 ### 2. Start MySQL & Import the Database
 1. Start **MySQL** (and **Apache** if using phpMyAdmin) in the **XAMPP Control Panel**.
-2. Open **http://localhost/phpmyadmin**, go to the **Import** tab, select `database.sql`, and click **Import**.
+2. Open **http://localhost/phpmyadmin**, go to the **Import** tab, select `database/database.sql`, and click **Import**.
 
 ### 3. Start the Site
 Run PHP's built-in server from the project folder:

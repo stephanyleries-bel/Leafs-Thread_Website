@@ -1,7 +1,7 @@
 -- =========================================================
 -- Leafs & Thread — Database Schema
 -- Import via phpMyAdmin (Import tab) or MySQL CLI:
---   mysql -u root < database.sql
+--   mysql -u root < database/database.sql
 -- =========================================================
 
 CREATE DATABASE IF NOT EXISTS leafs_and_thread_db

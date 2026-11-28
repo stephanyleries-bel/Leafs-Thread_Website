@@ -109,6 +109,12 @@
 
   const findProduct = (id) => PRODUCTS.find((p) => p.id === id);
 
+  const resolveAssetUrl = (url) => {
+    if (!url) return "";
+    if (/^(https?:\/\/|\/|\.\.\/|data:)/i.test(url)) return url;
+    return "../" + url;
+  };
+
   /* ---------- State ---------- */
   let cart = loadCart();
   let lastFocused = null;
@@ -186,10 +192,12 @@
           "<span>" + s + "</span></label>"
       ).join("");
 
-      const mediaHTML = p.image_url
-        ? '<img class="product-photo" src="' + escapeHTML(p.image_url) + '" alt="' + escapeHTML(p.name) + '" data-front="' + escapeHTML(p.image_url) + '"' +
-          (p.back_image_url ? ' data-back="' + escapeHTML(p.back_image_url) + '"' : "") + ">" +
-          (p.back_image_url ? '<button type="button" class="view-toggle-btn" data-toggle-view="' + p.id + '">See Back View</button>' : "")
+      const frontUrl = resolveAssetUrl(p.image_url);
+      const backUrl = resolveAssetUrl(p.back_image_url);
+      const mediaHTML = frontUrl
+        ? '<img class="product-photo" src="' + escapeHTML(frontUrl) + '" alt="' + escapeHTML(p.name) + '" data-front="' + escapeHTML(frontUrl) + '"' +
+          (backUrl ? ' data-back="' + escapeHTML(backUrl) + '"' : "") + ">" +
+          (backUrl ? '<button type="button" class="view-toggle-btn" data-toggle-view="' + p.id + '">See Back View</button>' : "")
         : (ART[p.art] || ART.shirt);
 
       return (
@@ -230,7 +238,7 @@
       .map((item, index) => {
         const p = findProduct(item.id);
         const thumbHTML = p.image_url
-          ? '<img src="' + escapeHTML(p.image_url) + '" alt="' + escapeHTML(p.name) + '">'
+          ? '<img src="' + escapeHTML(resolveAssetUrl(p.image_url)) + '" alt="' + escapeHTML(p.name) + '">'
           : (ART[p.art] || ART.shirt);
         return (
           '<li class="cart-item">' +
@@ -492,7 +500,7 @@
   }
 
   /* ---------- Place Order (PHP + MySQL backend) ---------- */
-  const ORDER_ENDPOINT = "place_order.php";
+  const ORDER_ENDPOINT = "../api/place_order.php";
 
   // Maps server-side field names to the form input IDs
   const SERVER_FIELD_MAP = {
@@ -772,7 +780,7 @@
   async function loadProductsFromServer() {
     if (window.location.protocol === "file:") return;
     try {
-      const res = await fetch("api_products.php", { headers: { Accept: "application/json" } });
+      const res = await fetch("../api/api_products.php", { headers: { Accept: "application/json" } });
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.success === true && Array.isArray(data.products) && data.products.length > 0) {

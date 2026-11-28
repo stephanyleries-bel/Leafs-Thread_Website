@@ -11,7 +11,7 @@ declare(strict_types=1);
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
-require_once __DIR__ . '/db.php';
+require_once dirname(__DIR__) . '/config/db.php';
 
 /* ---------- Helpers ---------- */
 function respond(int $status, array $payload): void

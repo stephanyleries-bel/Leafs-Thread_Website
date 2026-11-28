@@ -61,7 +61,7 @@ function env(string $key, string $default = ''): string
     return $val !== false ? (string)$val : $default;
 }
 
-load_env(__DIR__ . '/.env');
+load_env(dirname(__DIR__) . '/.env');
 
 /**
  * Returns a PDO connection. When $jsonErrors is true (API endpoints),

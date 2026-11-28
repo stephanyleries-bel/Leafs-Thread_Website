@@ -12,7 +12,7 @@ session_set_cookie_params([
 ]);
 session_start();
 
-require_once __DIR__ . '/db.php';
+require_once dirname(__DIR__) . '/config/db.php';
 
 // Redirect already-authenticated managers straight to the dashboard
 if (!empty($_SESSION['admin_id'])) {
@@ -143,26 +143,26 @@ function h(string $value): string
   <meta name="description" content="Leafs &amp; Thread Manager Portal — Log in or apply for a manager account.">
   <title>Manager Portal | Leafs &amp; Thread</title>
 
-  <link rel="icon" type="image/png" href="assets/logo.png">
+  <link rel="icon" type="image/png" href="../assets/logo.png">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400;1,600&family=DM+Sans:wght@400;500&family=Roboto:wght@500;700&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="../assets/css/style.css">
 </head>
 <body class="portal-page">
 
   <header class="portal-topbar">
     <div class="container portal-topbar-inner">
-      <a href="index.html" class="brand" aria-label="Leafs &amp; Thread role portal">
-        <img src="assets/logo.png" alt="Leafs &amp; Thread logo" class="brand-icon">
+      <a href="../index.html" class="brand" aria-label="Leafs &amp; Thread role portal">
+        <img src="../assets/logo.png" alt="Leafs &amp; Thread logo" class="brand-icon">
         <span class="brand-lockup">
           <span class="brand-text">Leafs <em>&amp;</em> Thread</span>
           <span class="brand-sub">Manager Portal</span>
         </span>
       </a>
-      <a href="index.html" class="portal-back-link">&lt;- Back to Role Selection</a>
+      <a href="../index.html" class="portal-back-link">&lt;- Back to Role Selection</a>
     </div>
   </header>
 
@@ -243,7 +243,7 @@ function h(string $value): string
         <?php endif; ?>
 
         <div class="auth-footer-note">
-          Shopping as a customer? <a href="shop.html">Go directly to the storefront (no login needed) -&gt;</a>
+          Shopping as a customer? <a href="../pages/shop.html">Go directly to the storefront (no login needed) -&gt;</a>
         </div>
       </div>
     </div>
