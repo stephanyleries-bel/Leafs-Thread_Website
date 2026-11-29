@@ -45,6 +45,8 @@
 html {
   scroll-behavior: smooth;
   scroll-padding-top: calc(var(--nav-height) + 12px);
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
@@ -56,6 +58,7 @@ body {
   color: var(--text-dark);
   background-color: var(--bg-canvas);
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
 
 body.no-scroll {
@@ -608,7 +611,7 @@ h1 em, h2 em, h3 em {
 /* ---------- Product Grid ---------- */
 .product-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 1.75rem;
 }
 
@@ -2365,13 +2368,22 @@ h1 em, h2 em, h3 em {
   }
 
   .nav-links.open {
-    max-height: 390px;
+    max-height: min(560px, calc(100dvh - var(--nav-height)));
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .nav-links li a {
     display: block;
-    padding: 1rem 1.5rem;
+    padding: 0.95rem 1.5rem;
     border-top: 1px solid var(--border-soft);
+  }
+
+  .nav-links li a.nav-link-portal {
+    border-radius: 0;
+    border-inline: none;
+    border-bottom: none;
+    background-color: rgba(75, 83, 32, 0.06);
   }
 
   .nav-link::after {
@@ -3438,7 +3450,7 @@ h1 em, h2 em, h3 em {
 
 /* ---------- Real Product Photos & Campaign Videos ---------- */
 .product-grid-two {
-  grid-template-columns: repeat(auto-fit, minmax(310px, 440px));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 440px));
   justify-content: center;
 }
 
@@ -4356,5 +4368,457 @@ html.lt-asw-super-focus [tabindex]:focus {
 
   .faq-answer {
     padding: 0 1.2rem 1.2rem;
+  }
+}
+
+/* =========================================================
+   Cross-Device Polish (iPhone, Android, Tablet & Desktop)
+   ========================================================= */
+
+/* Eliminate 300ms tap delay & soften mobile tap highlight */
+a,
+button,
+summary,
+input,
+select,
+textarea,
+label {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgba(75, 83, 32, 0.14);
+}
+
+/* Safe-area support for notched iPhones & Android gesture bars */
+.navbar,
+.portal-topbar {
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
+
+.cart-drawer {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.footer,
+.portal-footer {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.toast {
+  bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+/* Smooth momentum scrolling for wide admin tables on tablets & phones */
+.table-wrap {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+/* Admin navbar wraps gracefully on tablets & phones instead of clipping */
+.admin-navbar .nav-container {
+  min-height: var(--nav-height);
+  height: auto;
+  padding-block: 0.65rem;
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+}
+
+/* Tablet layout (iPad / Android tablets in portrait & landscape) */
+@media (max-width: 1024px) and (min-width: 601px) {
+  .admin-stats,
+  .admin-stats-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Prevent iOS Safari auto-zoom when focusing inputs/selects (<16px) */
+@media (max-width: 900px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select,
+  textarea,
+  .form-select,
+  .track-input-row input,
+  .lt-confirm-prompt input,
+  .variant-grid-row input {
+    font-size: 16px;
+  }
+}
+
+/* Touch-friendly tap targets & compact spacing on phones */
+@media (max-width: 600px) {
+  .container,
+  .nav-container {
+    width: min(100% - 1.5rem, var(--container));
+  }
+
+  .admin-stats,
+  .admin-stats-4 {
+    grid-template-columns: 1fr;
+  }
+
+  .portal-topbar {
+    padding: 0.9rem 0;
+  }
+
+  .portal-tagline {
+    font-size: 0.95rem;
+  }
+
+  .portal-back-link,
+  .auth-tab,
+  .reel-pill,
+  .guide-pill,
+  .btn-approve,
+  .btn-reject {
+    min-height: 42px;
+  }
+
+  .hero-reel-switcher {
+    flex-wrap: wrap;
+  }
+
+  .modal-dialog {
+    padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .lt-confirm-actions .btn {
+    flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 400px) {
+  .brand-sub {
+    display: none;
+  }
+
+  .variant-grid-head,
+  .variant-grid-row {
+    grid-template-columns: 38px 1fr 70px;
+    gap: 0.35rem;
+  }
+}
+
+/* ---------- Styled File Upload (all devices) ---------- */
+.form-group input.form-file {
+  padding: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  background-color: #FFFDF8;
+  border: 1.5px dashed var(--border-soft);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.form-group input.form-file::file-selector-button {
+  margin-right: 0.75rem;
+  padding: 0.55rem 1rem;
+  border: none;
+  border-radius: var(--radius-pill);
+  background-color: var(--primary-green);
+  color: var(--bg-canvas);
+  font-family: var(--font-ui);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: background-color 0.2s var(--ease);
+}
+
+.form-group input.form-file::-webkit-file-upload-button {
+  margin-right: 0.75rem;
+  padding: 0.55rem 1rem;
+  border: none;
+  border-radius: var(--radius-pill);
+  background-color: var(--primary-green);
+  color: var(--bg-canvas);
+  font-family: var(--font-ui);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.form-group input.form-file:hover::file-selector-button {
+  background-color: var(--green-hover);
+}
+
+/* =========================================================
+   Phone Header Polish — Storefront & Manager Dashboard
+   ========================================================= */
+@media (max-width: 560px) {
+  /* Storefront: brand, cart & menu sit comfortably on one row */
+  .navbar .nav-container {
+    gap: 0.6rem;
+  }
+
+  .navbar .brand {
+    gap: 0.45rem;
+    min-width: 0;
+  }
+
+  .navbar .brand-icon {
+    height: 34px;
+  }
+
+  .navbar .brand-text {
+    font-size: 1.15rem;
+  }
+
+  .btn-cart {
+    padding: 0.5rem 0.9rem;
+    font-size: 0.78rem;
+  }
+
+  .nav-toggle {
+    width: 40px;
+    height: 40px;
+    padding: 9px;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 600px) {
+  /* Manager dashboard: compact single-row header instead of stacked full-width buttons */
+  .admin-navbar .nav-container {
+    flex-wrap: nowrap;
+    height: var(--nav-height);
+    min-height: 0;
+    padding-block: 0;
+    gap: 0.6rem;
+  }
+
+  .admin-navbar .brand {
+    min-width: 0;
+    gap: 0.45rem;
+  }
+
+  .admin-navbar .brand-icon {
+    height: 34px;
+  }
+
+  .admin-navbar .brand-text {
+    font-size: 1.12rem;
+  }
+
+  .admin-navbar .brand-sub {
+    display: none;
+  }
+
+  .admin-nav-actions {
+    flex-wrap: nowrap;
+    gap: 0.4rem;
+    margin-left: auto;
+  }
+
+  .admin-nav-actions .btn,
+  .admin-nav-actions .btn-primary {
+    width: auto;
+    flex: 0 0 auto;
+    padding: 0.5rem 0.85rem;
+    font-size: 0.68rem;
+    letter-spacing: 0.05em;
+    border-width: 1.5px;
+    min-height: 38px;
+  }
+
+  .admin-nav-actions .label-extra {
+    display: none;
+  }
+
+  /* Dashboard header & panels breathe better on phones */
+  .admin-main {
+    padding: 1.5rem 0 3rem;
+  }
+
+  .admin-header {
+    align-items: center;
+    margin-bottom: 1.25rem;
+  }
+
+  .admin-panel {
+    border-radius: var(--radius-md);
+  }
+
+  .panel-header h2 {
+    font-size: 1.5rem;
+  }
+
+  .stat-card {
+    padding: 1.1rem 1.25rem;
+  }
+
+  .role-card h2 {
+    font-size: 1.7rem;
+  }
+
+  .auth-card {
+    padding: 1.75rem 1.25rem;
+    border-radius: var(--radius-md);
+  }
+
+  .portal-main {
+    padding: 2rem 0 3rem;
+  }
+
+  .portal-lead {
+    margin-bottom: 1.75rem;
+    font-size: 0.98rem;
+  }
+
+  /* Accessibility button: smaller & tucked into the corner on phones */
+  body .asw-widget,
+  body .asw-menu {
+    --asw-left: 12px;
+    --asw-bottom: 12px;
+  }
+
+  body .asw-menu-btn {
+    transform: scale(0.82);
+    transform-origin: bottom left;
+  }
+}
+
+@media (max-width: 380px) {
+  .navbar .brand-text {
+    font-size: 0.98rem;
+  }
+
+  .admin-navbar .brand-text {
+    font-size: 0.94rem;
+  }
+
+  .admin-nav-actions .btn,
+  .admin-nav-actions .btn-primary {
+    padding: 0.45rem 0.65rem;
+    font-size: 0.64rem;
+  }
+
+  .btn-cart {
+    padding: 0.45rem 0.75rem;
+  }
+}
+
+/* Mobile storefront reel pills & portal footer clearance */
+@media (max-width: 480px) {
+  .hero-reel-switcher {
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+
+  .reel-pill {
+    width: 100%;
+    text-align: center;
+    padding: 0.55rem 0.85rem;
+    font-size: 0.78rem;
+  }
+
+  .showcase-meta,
+  .showcase-footer {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .portal-footer {
+    padding-bottom: calc(3.75rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* =========================================================
+   Admin Tables → Stacked Cards on Tablets & Phones
+   ========================================================= */
+@media (max-width: 960px) {
+  .table-wrap {
+    overflow: visible;
+  }
+
+  .admin-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .admin-table,
+  .admin-table tbody,
+  .admin-table tr,
+  .admin-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .admin-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem 1rem;
+    padding: 1rem 1.1rem;
+    margin-bottom: 0.9rem;
+    background-color: #FFFDF8;
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .admin-table tbody tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .admin-table td {
+    order: 5;
+    padding: 0;
+    border: none;
+    min-width: 0;
+  }
+
+  .admin-table td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.2rem;
+    font-family: var(--font-ui);
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .admin-table td.cell-full,
+  .admin-table td[data-label="Decision"],
+  .admin-table td[data-label="Payment"],
+  .admin-table td.cell-photo {
+    grid-column: 1 / -1;
+  }
+
+  .admin-table td.cell-photo::before {
+    display: none;
+  }
+
+  .admin-table td.cell-photo .admin-thumb {
+    width: 72px;
+    height: 72px;
+  }
+
+  /* Orders: Tracking ID & Total side by side at the top */
+  .admin-table td[data-label="Tracking ID"] { order: 1; }
+  .admin-table td[data-label="Total"] { order: 2; text-align: right; }
+
+  .admin-customer-cell {
+    max-width: none;
+  }
+
+  .cell-break {
+    overflow-wrap: anywhere;
+  }
+
+  .variant-edit-form {
+    max-width: none;
+  }
+
+  .action-inline form {
+    flex: 1 1 auto;
+  }
+
+  .action-inline .btn-approve,
+  .action-inline .btn-reject {
+    width: 100%;
   }
 }

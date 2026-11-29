@@ -405,10 +405,16 @@ function peso(float $amount): string
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#4B5320">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Leafs &amp; Thread">
   <title>Manager Dashboard | Leafs &amp; Thread</title>
 
   <link rel="icon" type="image/png" href="../assets/logo.png">
+  <link rel="apple-touch-icon" href="../assets/logo.png">
+  <link rel="manifest" href="../manifest.json">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -434,7 +440,7 @@ function peso(float $amount): string
           <strong><?= h($adminName) ?></strong>
           <span class="role-badge<?= $isMainManager ? ' role-badge-main' : '' ?>"><?= h($adminRole) ?></span>
         </span>
-        <a href="../pages/shop.html" class="btn btn-outline btn-sm">View Storefront</a>
+        <a href="../pages/shop.html" class="btn btn-outline btn-sm"><span class="label-extra">View </span>Storefront</a>
         <a href="admin-logout.php" class="btn btn-primary btn-sm" data-confirm-title="Log Out?" data-confirm="Are you sure you want to log out of the Manager Dashboard?" data-confirm-ok="Log Out">Log Out</a>
       </div>
     </nav>
@@ -513,13 +519,13 @@ function peso(float $amount): string
                     <?php foreach ($managers as $m): ?>
                       <?php $st = (string)($m['status'] ?? 'pending'); ?>
                       <tr>
-                        <td><strong><?= h((string)$m['full_name']) ?></strong></td>
-                        <td><?= h((string)$m['email']) ?></td>
-                        <td>
+                        <td data-label="Applicant"><strong><?= h((string)$m['full_name']) ?></strong></td>
+                        <td data-label="Email" class="cell-break"><?= h((string)$m['email']) ?></td>
+                        <td data-label="Status">
                           <span class="status-pill status-<?= h($st) ?>"><?= h(ucfirst($st)) ?></span>
                         </td>
-                        <td class="table-sub"><?= h((string)$m['created_at']) ?></td>
-                        <td>
+                        <td data-label="Applied" class="table-sub"><?= h((string)$m['created_at']) ?></td>
+                        <td data-label="Decision">
                           <div class="action-inline">
                             <?php if ($st !== 'approved'): ?>
                               <form method="POST" action="admin.php#applications" data-confirm-title="Approve Manager?" data-confirm="Approve <?= h((string)$m['full_name']) ?>? They will be able to log in and manage the dashboard." data-confirm-ok="Yes, Approve">
@@ -566,7 +572,7 @@ function peso(float $amount): string
 
               <div class="form-group">
                 <label for="prodName">Product Name <span class="req">*</span></label>
-                <input type="text" id="prodName" name="name" placeholder="e.g. Katsa Upcycled Button-Down Shirt" required>
+                <input type="text" id="prodName" name="name" placeholder="e.g. Katsa Button-Down Shirt" required>
               </div>
 
               <div class="admin-form-row">
@@ -664,7 +670,7 @@ function peso(float $amount): string
                             : peso($pMin);
                       ?>
                       <tr>
-                        <td>
+                        <td data-label="Photo" class="cell-photo">
                           <?php if (!empty($p['image_url'])): ?>
                             <?php $imgSrc = preg_match('#^(https?://|/|\.\./)#i', (string)$p['image_url']) ? (string)$p['image_url'] : '../' . ltrim((string)$p['image_url'], '/'); ?>
                             <img src="<?= h($imgSrc) ?>" alt="<?= h((string)$p['name']) ?>" class="admin-thumb">
@@ -672,7 +678,7 @@ function peso(float $amount): string
                             <code><?= h((string)$p['sku']) ?></code>
                           <?php endif; ?>
                         </td>
-                        <td>
+                        <td data-label="Item" class="cell-full">
                           <strong><?= h((string)$p['name']) ?></strong>
                           <div class="table-sub">
                             <code><?= h((string)$p['sku']) ?></code> · <?= h((string)$p['tag']) ?>
@@ -712,8 +718,8 @@ function peso(float $amount): string
                             </form>
                           </details>
                         </td>
-                        <td><strong><?= h($priceLabel) ?></strong></td>
-                        <td>
+                        <td data-label="Price"><strong><?= h($priceLabel) ?></strong></td>
+                        <td data-label="Action">
                           <form method="POST" action="admin.php#products" data-confirm-title="Delete Product?" data-confirm="Remove <?= h((string)$p['name']) ?> from the live storefront? This cannot be undone." data-confirm-ok="Yes, Delete" data-confirm-variant="danger">
                             <input type="hidden" name="action" value="delete_product">
                             <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
@@ -775,11 +781,11 @@ function peso(float $amount): string
                       $sInfo = $statusMeta[$ordStatus] ?? ['label' => ucfirst($ordStatus), 'cls' => 'status-pending'];
                     ?>
                     <tr>
-                      <td>
+                      <td data-label="Tracking ID">
                         <code>#<?= h((string)$o['tracking_id']) ?></code>
                         <div class="table-sub"><?= h((string)$o['created_at']) ?></div>
                       </td>
-                      <td class="admin-customer-cell">
+                      <td data-label="Customer" class="admin-customer-cell cell-full">
                         <strong><?= h((string)$o['customer_name']) ?></strong>
                         <?php if (!empty($o['customer_email'])): ?>
                           <div class="table-sub"><?= h((string)$o['customer_email']) ?></div>
@@ -787,7 +793,7 @@ function peso(float $amount): string
                         <div class="table-sub"><?= h((string)$o['mobile_number']) ?></div>
                         <div class="table-sub"><?= h((string)$o['delivery_address']) ?></div>
                       </td>
-                      <td>
+                      <td data-label="Items" class="cell-full">
                         <?php if (!empty($orderItems)): ?>
                           <ul class="order-items-list">
                             <?php foreach ($orderItems as $it): ?>
@@ -798,14 +804,14 @@ function peso(float $amount): string
                           <span class="table-sub">—</span>
                         <?php endif; ?>
                       </td>
-                      <td>
+                      <td data-label="Payment">
                         <span class="mini-pill"><?= h((string)$o['payment_method']) ?></span>
                         <?php if (!empty($o['gcash_reference'])): ?>
                           <div class="table-sub">Ref: <strong><?= h((string)$o['gcash_reference']) ?></strong></div>
                         <?php endif; ?>
                       </td>
-                      <td><strong><?= h(peso((float)$o['total_amount'])) ?></strong></td>
-                      <td>
+                      <td data-label="Total"><strong><?= h(peso((float)$o['total_amount'])) ?></strong></td>
+                      <td data-label="Status" class="cell-full">
                         <span class="status-pill <?= h($sInfo['cls']) ?>"><?= h($sInfo['label']) ?></span>
                         <?php if (!empty($o['status_note'])): ?>
                           <div class="table-sub" style="margin-top:0.25rem;"><?= h((string)$o['status_note']) ?></div>
