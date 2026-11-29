@@ -868,5 +868,7 @@ function peso(float $amount): string
   </main>
 
   <script src="../assets/js/confirm-modal.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js" defer></script>
+  <script src="../assets/js/sienna-enhancements.js" defer></script>
 </body>
 </html>

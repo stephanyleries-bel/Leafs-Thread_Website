@@ -3430,3 +3430,328 @@ h1 em, h2 em, h3 em {
   padding: 0.38rem 0.5rem;
   font-size: 0.82rem;
 }
+
+/* ---------- Sienna Accessibility Widget (Leafs & Thread Theme) ---------- */
+body .asw-widget,
+body .asw-menu {
+  --asw-primary: var(--primary-green);
+  --asw-primary-subtle: rgba(75, 83, 32, 0.12);
+  --asw-primary-faint: rgba(75, 83, 32, 0.06);
+  --asw-menu-text: var(--text-dark);
+  --asw-font-family: var(--font-body);
+  --asw-left: 24px;
+  --asw-bottom: 24px;
+}
+
+body .asw-menu-btn {
+  background: linear-gradient(135deg, var(--primary-green) 0%, var(--green-hover) 100%) !important;
+  border: 3px solid var(--bg-canvas) !important;
+  outline: 4px solid var(--primary-green) !important;
+  box-shadow: 0 6px 18px rgba(75, 83, 32, 0.28), 0 2px 6px rgba(30, 30, 30, 0.14) !important;
+}
+
+body .asw-menu-btn:hover {
+  background: linear-gradient(135deg, var(--green-hover) 0%, #2C3212 100%) !important;
+  outline-color: var(--accent-ochre) !important;
+  box-shadow: 0 10px 26px rgba(75, 83, 32, 0.38) !important;
+}
+
+body .asw-menu-btn:focus-visible {
+  outline: 4px solid var(--accent-ochre) !important;
+  outline-offset: 2px !important;
+}
+
+body .asw-menu {
+  background: rgba(244, 241, 234, 0.96) !important;
+  box-shadow: var(--shadow-lg) !important;
+}
+
+body .asw-menu-header {
+  background: linear-gradient(135deg, var(--primary-green) 0%, var(--green-hover) 100%) !important;
+  border-bottom: 1px solid rgba(234, 222, 201, 0.22);
+}
+
+body .asw-menu-header svg {
+  fill: var(--primary-green) !important;
+}
+
+body .asw-menu-reset,
+body .asw-menu-close {
+  background: var(--bg-canvas) !important;
+}
+
+body .asw-card {
+  background: rgba(255, 255, 255, 0.85) !important;
+  border: 1px solid var(--border-soft) !important;
+  box-shadow: var(--shadow-sm) !important;
+}
+
+body .asw-card-title {
+  color: var(--primary-green) !important;
+  opacity: 0.95 !important;
+}
+
+body .asw-adjust-font,
+body .asw-menu .asw-select {
+  background: #ffffff !important;
+  border: 1px solid var(--border-soft) !important;
+}
+
+body .asw-plus,
+body .asw-minus,
+body .asw-adjust-font div[role="button"] {
+  background-color: var(--surface-linen) !important;
+}
+
+body .asw-plus:hover,
+body .asw-minus:hover {
+  border-color: var(--primary-green) !important;
+}
+
+body .asw-btn {
+  background: #ffffff !important;
+  border: 2px solid var(--border-soft) !important;
+  color: var(--text-dark) !important;
+}
+
+body .asw-btn:hover {
+  border-color: var(--accent-ochre) !important;
+  box-shadow: 0 8px 20px rgba(75, 83, 32, 0.14) !important;
+}
+
+body .asw-btn.asw-selected {
+  border-color: var(--primary-green) !important;
+  background: rgba(234, 222, 201, 0.55) !important;
+}
+
+body .asw-btn.asw-selected svg,
+body .asw-btn.asw-selected span {
+  fill: var(--primary-green) !important;
+  color: var(--primary-green) !important;
+}
+
+body .asw-btn.asw-selected::after {
+  background: linear-gradient(135deg, var(--primary-green) 0%, var(--green-hover) 100%) !important;
+  border-color: var(--bg-canvas) !important;
+}
+
+body .asw-profile-btn {
+  background: #ffffff !important;
+  border: 1px solid var(--border-soft) !important;
+}
+
+body .asw-profile-btn:hover,
+body .asw-profile-btn.asw-selected {
+  border-color: var(--primary-green) !important;
+}
+
+body .asw-profile-icon {
+  background: linear-gradient(135deg, var(--surface-linen) 0%, var(--bg-canvas) 100%) !important;
+  color: var(--primary-green) !important;
+}
+
+body .asw-profile-title {
+  color: var(--text-dark) !important;
+}
+
+body .asw-profile-desc {
+  color: var(--text-muted) !important;
+}
+
+body .asw-profile-toggle {
+  background: var(--surface-linen) !important;
+}
+
+body .asw-profile-btn.asw-selected .asw-profile-toggle {
+  background: var(--primary-green) !important;
+}
+
+body .asw-menu-reset-footer-btn {
+  background: var(--primary-green) !important;
+  color: #ffffff !important;
+  border-radius: var(--radius-pill) !important;
+}
+
+body .asw-menu-reset-footer-btn:hover {
+  background: var(--green-hover) !important;
+}
+
+body .asw-footer {
+  background: rgba(244, 241, 234, 0.98) !important;
+  border-top: 1px solid var(--border-soft) !important;
+}
+
+body .asw-footer-link {
+  color: var(--text-muted) !important;
+}
+
+body .asw-footer-powered {
+  color: var(--primary-green) !important;
+}
+
+/* Sienna Page Structure Modal overrides (replaces hardcoded blue) */
+body .asw-structure-overlay {
+  background: rgba(30, 30, 30, 0.45) !important;
+}
+
+body .asw-structure-modal {
+  background: rgba(244, 241, 234, 0.96) !important;
+  border: 1px solid var(--border-soft) !important;
+  color: var(--text-dark) !important;
+}
+
+body .asw-structure-header {
+  background: linear-gradient(135deg, var(--primary-green) 0%, var(--green-hover) 100%) !important;
+}
+
+body .asw-tabs-nav {
+  background: var(--surface-linen) !important;
+  border-bottom: 1px solid var(--border-soft) !important;
+}
+
+body .asw-tab-btn {
+  color: var(--text-muted) !important;
+}
+
+body .asw-tab-btn:hover {
+  color: var(--primary-green) !important;
+  background: rgba(75, 83, 32, 0.08) !important;
+}
+
+body .asw-tab-btn.asw-active {
+  color: var(--primary-green) !important;
+  background: var(--bg-canvas) !important;
+}
+
+body .asw-tab-btn.asw-active::after {
+  background: var(--primary-green) !important;
+}
+
+body .asw-structure-nested-wrapper {
+  border-left-color: rgba(75, 83, 32, 0.28) !important;
+}
+
+body .asw-structure-nested-wrapper:hover {
+  border-left-color: var(--primary-green) !important;
+}
+
+body .asw-structure-item:hover,
+body .asw-structure-item:focus-within {
+  background: var(--bg-canvas) !important;
+  border-color: var(--accent-ochre) !important;
+  box-shadow: 0 4px 12px rgba(75, 83, 32, 0.10) !important;
+}
+
+body .asw-action-btn:hover {
+  background: rgba(75, 83, 32, 0.12) !important;
+  color: var(--primary-green) !important;
+}
+
+/* ---------- Sienna Enhancement Features ---------- */
+
+/* 1. Screen Reader active highlight & floating controls */
+.lt-sr-speaking {
+  outline: 3px solid var(--accent-ochre) !important;
+  outline-offset: 3px !important;
+  background-color: rgba(212, 163, 115, 0.18) !important;
+  border-radius: 4px;
+}
+
+.lt-sr-bar {
+  position: fixed;
+  left: 96px;
+  bottom: 28px;
+  z-index: 499999;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem 0.45rem 0.9rem;
+  border-radius: var(--radius-pill);
+  background: var(--primary-green);
+  color: var(--bg-canvas);
+  border: 2px solid var(--bg-canvas);
+  box-shadow: var(--shadow-md);
+  font-family: var(--font-ui);
+  font-size: 0.8rem;
+}
+
+.lt-sr-badge {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.lt-sr-action {
+  padding: 0.3rem 0.7rem;
+  border-radius: var(--radius-pill);
+  background: var(--bg-canvas);
+  color: var(--primary-green);
+  font-weight: 700;
+  font-size: 0.76rem;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.lt-sr-action:hover {
+  background: var(--surface-linen);
+}
+
+.lt-sr-stop {
+  background: var(--accent-ochre);
+  color: var(--text-dark);
+}
+
+.lt-sr-stop:hover {
+  background: #c5915e;
+}
+
+@media (max-width: 600px) {
+  .lt-sr-bar {
+    left: 78px;
+    bottom: 22px;
+    font-size: 0.74rem;
+    padding: 0.35rem 0.5rem 0.35rem 0.7rem;
+  }
+}
+
+/* 2. Image Tooltips */
+.lt-img-tooltip {
+  position: fixed;
+  z-index: 500001;
+  max-width: 280px;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--primary-green);
+  color: var(--bg-canvas);
+  border: 1px solid var(--accent-ochre);
+  box-shadow: var(--shadow-md);
+  font-family: var(--font-body);
+  font-size: 0.84rem;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+html.lt-asw-image-tooltips img:not(.asw-widget img):not(.asw-menu img) {
+  cursor: help;
+}
+
+/* 3. Hide Images (ADHD Friendly Profile) */
+html.lt-asw-hide-images img:not(.asw-widget img):not(.asw-menu img),
+html.lt-asw-hide-images video:not(.asw-widget video):not(.asw-menu video),
+html.lt-asw-hide-images picture:not(.asw-widget picture):not(.asw-menu picture) {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+
+/* 4. Super Focus (Motor Impaired Profile) */
+html.lt-asw-super-focus a:focus,
+html.lt-asw-super-focus button:focus,
+html.lt-asw-super-focus input:focus,
+html.lt-asw-super-focus select:focus,
+html.lt-asw-super-focus textarea:focus,
+html.lt-asw-super-focus summary:focus,
+html.lt-asw-super-focus [tabindex]:focus {
+  outline: 4px solid var(--accent-ochre) !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 7px var(--primary-green) !important;
+}

@@ -266,5 +266,7 @@ function h(string $value): string
     </div>
   </main>
 
+  <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js" defer></script>
+  <script src="../assets/js/sienna-enhancements.js" defer></script>
 </body>
 </html>
