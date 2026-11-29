@@ -5,8 +5,11 @@
   "use strict";
 
   /* ---------- Config ---------- */
-  const SHIPPING_FEE = 120;
-  const FREE_SHIPPING_MIN = 2500;
+  const shippingConfig = {
+    ph: 40,
+    intl: 120,
+    freeMin: 2500,
+  };
   const SIZES = ["S", "M", "L", "XL"];
   const STORAGE_KEY = "lt_cart_v1";
 
@@ -149,6 +152,9 @@
   let cart = loadCart();
   let lastFocused = null;
   let lastConfirmedOrder = null;
+  let appliedItemVoucher = null;
+  let appliedShippingVoucher = null;
+  let publicVouchers = { item: [], shipping: [] };
 
   function loadCart() {
     try {
@@ -176,10 +182,52 @@
     }
   }
 
+  function computeVoucherDiscount(voucher, scope, subtotal, shipping) {
+    if (!voucher || subtotal <= 0) return 0;
+    const minSpend = Number(voucher.min_spend) || 0;
+    if (minSpend > 0 && subtotal < minSpend) return 0;
+
+    const type = voucher.discount_type || "percent";
+    const val = Math.max(0, Number(voucher.discount_value) || 0);
+    const maxDc = voucher.max_discount != null ? Math.max(0, Number(voucher.max_discount) || 0) : null;
+
+    if (scope === "shipping") {
+      if (shipping <= 0) return 0;
+      if (type === "free_shipping") return Math.round(shipping * 100) / 100;
+      if (type === "fixed") return Math.round(Math.min(shipping, val) * 100) / 100;
+      const pct = Math.min(100, val);
+      let dc = Math.round(shipping * (pct / 100) * 100) / 100;
+      if (maxDc && maxDc > 0) dc = Math.min(dc, maxDc);
+      return Math.round(Math.min(shipping, dc) * 100) / 100;
+    }
+
+    if (type === "fixed") {
+      return Math.round(Math.min(subtotal, val) * 100) / 100;
+    }
+    const pct = Math.min(100, val);
+    let dc = Math.round(subtotal * (pct / 100) * 100) / 100;
+    if (maxDc && maxDc > 0) dc = Math.min(dc, maxDc);
+    return Math.round(Math.min(subtotal, dc) * 100) / 100;
+  }
+
+  function getSelectedCountry() {
+    const c = $("#addrCountry");
+    return c && c.value ? c.value.trim() : "Philippines";
+  }
+
+  function getShippingFee(subtotal) {
+    if (subtotal <= 0) return 0;
+    if (shippingConfig.freeMin > 0 && subtotal >= shippingConfig.freeMin) return 0;
+    return getSelectedCountry().toLowerCase() === "philippines" ? shippingConfig.ph : shippingConfig.intl;
+  }
+
   function getTotals() {
     const subtotal = cart.reduce((sum, item) => sum + getVariant(findProduct(item.id), item.size).price * item.qty, 0);
-    const shipping = subtotal === 0 || subtotal >= FREE_SHIPPING_MIN ? 0 : SHIPPING_FEE;
-    return { subtotal, shipping, total: subtotal + shipping };
+    const shipping = getShippingFee(subtotal);
+    const discount = computeVoucherDiscount(appliedItemVoucher, "item", subtotal, shipping);
+    const shippingDiscount = computeVoucherDiscount(appliedShippingVoucher, "shipping", subtotal, shipping);
+    const total = Math.max(0, Math.round((subtotal + shipping - discount - shippingDiscount) * 100) / 100);
+    return { subtotal, shipping, discount, shippingDiscount, total };
   }
 
   /* ---------- DOM References ---------- */
@@ -212,7 +260,33 @@
     summaryItems: $("#summaryItems"),
     summarySubtotal: $("#summarySubtotal"),
     summaryShipping: $("#summaryShipping"),
+    summaryDiscountRow: $("#summaryDiscountRow"),
+    summaryDiscountCode: $("#summaryDiscountCode"),
+    summaryDiscount: $("#summaryDiscount"),
+    summaryShippingDiscountRow: $("#summaryShippingDiscountRow"),
+    summaryShippingDiscountCode: $("#summaryShippingDiscountCode"),
+    summaryShippingDiscount: $("#summaryShippingDiscount"),
     summaryTotal: $("#summaryTotal"),
+    voucherAccordion: $("#voucherAccordion"),
+    voucherAccordionBadge: $("#voucherAccordionBadge"),
+    itemVoucherSelect: $("#itemVoucherSelect"),
+    voucherInput: $("#voucherInput"),
+    voucherInputRow: $("#voucherInputRow"),
+    applyVoucherBtn: $("#applyVoucherBtn"),
+    appliedVoucherBar: $("#appliedVoucherBar"),
+    appliedVoucherCode: $("#appliedVoucherCode"),
+    appliedVoucherLabel: $("#appliedVoucherLabel"),
+    removeVoucherBtn: $("#removeVoucherBtn"),
+    voucherFeedback: $("#voucherFeedback"),
+    shippingVoucherSelect: $("#shippingVoucherSelect"),
+    shippingVoucherInput: $("#shippingVoucherInput"),
+    shippingVoucherInputRow: $("#shippingVoucherInputRow"),
+    applyShippingVoucherBtn: $("#applyShippingVoucherBtn"),
+    appliedShippingVoucherBar: $("#appliedShippingVoucherBar"),
+    appliedShippingVoucherCode: $("#appliedShippingVoucherCode"),
+    appliedShippingVoucherLabel: $("#appliedShippingVoucherLabel"),
+    removeShippingVoucherBtn: $("#removeShippingVoucherBtn"),
+    shippingVoucherFeedback: $("#shippingVoucherFeedback"),
     placeOrderButton: $("#placeOrderButton"),
     downloadReceiptBtn: $("#downloadReceiptBtn"),
     emailReceiptBtn: $("#emailReceiptBtn"),
@@ -419,7 +493,26 @@
     closeDrawer(false);
     el.checkoutView.hidden = false;
     el.confirmationView.hidden = true;
-    renderSummary();
+    const subtotal = cart.reduce((sum, item) => sum + getVariant(findProduct(item.id), item.size).price * item.qty, 0);
+    const shipping = getShippingFee(subtotal);
+    if (appliedItemVoucher) {
+      const minSpend = Number(appliedItemVoucher.min_spend) || 0;
+      if (minSpend > 0 && subtotal < minSpend) removeVoucher("item", true);
+    }
+    if (appliedShippingVoucher) {
+      const minSpend = Number(appliedShippingVoucher.min_spend) || 0;
+      if (shipping === 0 || (minSpend > 0 && subtotal < minSpend)) removeVoucher("shipping", true);
+    }
+    if (el.voucherAccordion && !appliedItemVoucher && !appliedShippingVoucher) {
+      el.voucherAccordion.open = false;
+    }
+    populateVoucherDropdowns();
+    renderVoucherUI("item");
+    renderVoucherUI("shipping");
+    loadPublicVouchers().then(() => {
+      populateVoucherDropdowns();
+      updateVoucherAccordionBadge();
+    });
     updatePaymentUI();
     el.modal.hidden = false;
     document.body.classList.add("no-scroll");
@@ -451,8 +544,253 @@
     el.summaryItems.innerHTML = summaryListHTML(cart);
     el.summarySubtotal.textContent = peso(t.subtotal);
     el.summaryShipping.textContent = t.shipping === 0 ? "FREE" : peso(t.shipping);
+
+    if (el.summaryDiscountRow) {
+      const hasDiscount = appliedItemVoucher && t.discount > 0;
+      el.summaryDiscountRow.hidden = !hasDiscount;
+      if (hasDiscount) {
+        if (el.summaryDiscountCode) el.summaryDiscountCode.textContent = "(" + appliedItemVoucher.code + ")";
+        if (el.summaryDiscount) el.summaryDiscount.textContent = "−" + peso(t.discount);
+      }
+    }
+
+    if (el.summaryShippingDiscountRow) {
+      const hasShipDisc = appliedShippingVoucher && t.shippingDiscount > 0;
+      el.summaryShippingDiscountRow.hidden = !hasShipDisc;
+      if (hasShipDisc) {
+        if (el.summaryShippingDiscountCode) el.summaryShippingDiscountCode.textContent = "(" + appliedShippingVoucher.code + ")";
+        if (el.summaryShippingDiscount) el.summaryShippingDiscount.textContent = "−" + peso(t.shippingDiscount);
+      }
+    }
+
     el.summaryTotal.textContent = peso(t.total);
     el.gcashAmount.textContent = peso(t.total);
+  }
+
+  /* ---------- Dual Discount / Voucher Redemption (Item + Shipping) ---------- */
+  const VOUCHER_ENDPOINT = "../api/validate_voucher.php";
+  const PUBLIC_VOUCHERS_ENDPOINT = "../api/api_vouchers.php";
+
+  function getVoucherRefs(scope) {
+    if (scope === "shipping") {
+      return {
+        select: el.shippingVoucherSelect,
+        input: el.shippingVoucherInput,
+        inputRow: el.shippingVoucherInputRow,
+        applyBtn: el.applyShippingVoucherBtn,
+        appliedBar: el.appliedShippingVoucherBar,
+        appliedCode: el.appliedShippingVoucherCode,
+        appliedLabel: el.appliedShippingVoucherLabel,
+        feedback: el.shippingVoucherFeedback,
+        getApplied: () => appliedShippingVoucher,
+        setApplied: (v) => { appliedShippingVoucher = v; },
+      };
+    }
+    return {
+      select: el.itemVoucherSelect,
+      input: el.voucherInput,
+      inputRow: el.voucherInputRow,
+      applyBtn: el.applyVoucherBtn,
+      appliedBar: el.appliedVoucherBar,
+      appliedCode: el.appliedVoucherCode,
+      appliedLabel: el.appliedVoucherLabel,
+      feedback: el.voucherFeedback,
+      getApplied: () => appliedItemVoucher,
+      setApplied: (v) => { appliedItemVoucher = v; },
+    };
+  }
+
+  function setVoucherFeedback(scope, msg, type) {
+    const refs = getVoucherRefs(scope);
+    if (!refs.feedback) return;
+    refs.feedback.textContent = msg || "";
+    refs.feedback.className = "voucher-feedback" + (type ? " is-" + type : "");
+  }
+
+  async function loadPublicVouchers() {
+    if (window.location.protocol === "file:") return;
+    try {
+      const res = await fetch(PUBLIC_VOUCHERS_ENDPOINT, { headers: { Accept: "application/json" } });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.success === true) {
+        publicVouchers = {
+          item: Array.isArray(data.item_vouchers) ? data.item_vouchers : [],
+          shipping: Array.isArray(data.shipping_vouchers) ? data.shipping_vouchers : [],
+        };
+      }
+    } catch (e) {
+      /* ignore if offline */
+    }
+  }
+
+  function updateVoucherAccordionBadge() {
+    if (!el.voucherAccordionBadge) return;
+    const appliedCount = (appliedItemVoucher ? 1 : 0) + (appliedShippingVoucher ? 1 : 0);
+    if (appliedCount > 0) {
+      el.voucherAccordionBadge.textContent = appliedCount + " applied";
+      el.voucherAccordionBadge.classList.add("is-applied");
+      return;
+    }
+    el.voucherAccordionBadge.classList.remove("is-applied");
+    const subtotal = cart.reduce((sum, item) => sum + getVariant(findProduct(item.id), item.size).price * item.qty, 0);
+    const shipping = getShippingFee(subtotal);
+    const availCount = publicVouchers.item.length + (shipping > 0 ? publicVouchers.shipping.length : 0);
+    el.voucherAccordionBadge.textContent = availCount > 0 ? availCount + " available" : "Optional";
+  }
+
+  function populateVoucherDropdowns() {
+    const subtotal = cart.reduce((sum, item) => sum + getVariant(findProduct(item.id), item.size).price * item.qty, 0);
+    const shipping = getShippingFee(subtotal);
+
+    [
+      { scope: "item", list: publicVouchers.item, emptyText: "No public item vouchers available" },
+      { scope: "shipping", list: publicVouchers.shipping, emptyText: "No public shipping vouchers available" },
+    ].forEach((cfg) => {
+      const refs = getVoucherRefs(cfg.scope);
+      if (!refs.select) return;
+      const applied = refs.getApplied();
+
+      if (cfg.scope === "shipping" && shipping === 0 && subtotal > 0) {
+        refs.select.innerHTML =
+          '<option value="">Shipping is already FREE' +
+          (shippingConfig.freeMin > 0 ? " (orders " + pesoShort(shippingConfig.freeMin) + "+)" : "") +
+          "</option>";
+        refs.select.disabled = true;
+        return;
+      }
+
+      if (!cfg.list.length) {
+        refs.select.innerHTML = '<option value="">' + escapeHTML(cfg.emptyText) + "</option>";
+        refs.select.disabled = true;
+        return;
+      }
+
+      const placeholder = cfg.scope === "shipping"
+        ? "Choose a shipping voucher (" + cfg.list.length + " available)…"
+        : "Choose an item voucher (" + cfg.list.length + " available)…";
+
+      const opts = ['<option value="">' + escapeHTML(placeholder) + "</option>"];
+      cfg.list.forEach((v) => {
+        const minSpend = Number(v.min_spend) || 0;
+        const needsMore = minSpend > 0 && subtotal < minSpend;
+        const selected = applied && applied.code === v.code ? " selected" : "";
+        const disabled = needsMore ? " disabled" : "";
+        let text = v.code + " — " + v.label;
+        if (minSpend > 0) {
+          text += needsMore
+            ? " (Min. " + pesoShort(minSpend) + " · add " + pesoShort(Math.ceil(minSpend - subtotal)) + " more)"
+            : " (Min. " + pesoShort(minSpend) + ")";
+        }
+        if (v.description) text += " · " + v.description;
+        opts.push('<option value="' + escapeHTML(v.code) + '"' + selected + disabled + ">" + escapeHTML(text) + "</option>");
+      });
+
+      refs.select.innerHTML = opts.join("");
+      refs.select.disabled = false;
+    });
+  }
+
+  function renderVoucherUI(scope) {
+    const refs = getVoucherRefs(scope);
+    const applied = refs.getApplied();
+    if (refs.appliedBar && refs.inputRow) {
+      if (applied) {
+        refs.inputRow.hidden = true;
+        refs.appliedBar.hidden = false;
+        if (refs.appliedCode) refs.appliedCode.textContent = applied.code;
+        if (refs.appliedLabel) refs.appliedLabel.textContent = applied.label || "";
+        if (refs.select && refs.select.querySelector('option[value="' + applied.code + '"]')) {
+          refs.select.value = applied.code;
+        }
+      } else {
+        refs.inputRow.hidden = false;
+        refs.appliedBar.hidden = true;
+        if (refs.input) refs.input.value = "";
+        if (refs.select) refs.select.value = "";
+      }
+    }
+    updateVoucherAccordionBadge();
+    renderSummary();
+  }
+
+  function removeVoucher(scope, silent) {
+    const refs = getVoucherRefs(scope);
+    refs.setApplied(null);
+    setVoucherFeedback(scope, "", "");
+    renderVoucherUI(scope);
+    if (!silent) showToast(scope === "shipping" ? "Shipping voucher removed" : "Item voucher removed");
+  }
+
+  async function applyVoucher(scope, overrideCode) {
+    const refs = getVoucherRefs(scope);
+    const rawCode = String(overrideCode !== undefined ? overrideCode : (refs.input ? refs.input.value : "")).trim().toUpperCase();
+    setVoucherFeedback(scope, "", "");
+
+    if (!rawCode) {
+      setVoucherFeedback(scope, "Please select a voucher or enter a code.", "error");
+      if (refs.input) refs.input.focus();
+      return;
+    }
+
+    if (window.location.protocol === "file:") {
+      setVoucherFeedback(scope, "Please open the site through XAMPP (http://localhost/...) to redeem vouchers.", "error");
+      return;
+    }
+
+    const subtotal = cart.reduce((sum, item) => sum + getVariant(findProduct(item.id), item.size).price * item.qty, 0);
+    const shipping = getShippingFee(subtotal);
+    const emailInput = $("#email");
+    const mobileInput = $("#mobile");
+
+    if (refs.applyBtn) {
+      refs.applyBtn.disabled = true;
+      refs.applyBtn.textContent = "Checking…";
+    }
+
+    try {
+      const res = await fetch(VOUCHER_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          code: rawCode,
+          scope: scope,
+          subtotal: subtotal,
+          shipping: shipping,
+          customer_email: emailInput ? emailInput.value.trim().toLowerCase() : "",
+          mobile_number: mobileInput ? mobileInput.value.trim() : "",
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data || data.success !== true || !data.voucher) {
+        setVoucherFeedback(scope, (data && data.message) || "Invalid or expired voucher code.", "error");
+        if (refs.select && !refs.getApplied()) refs.select.value = "";
+        return;
+      }
+
+      refs.setApplied({
+        code: data.voucher.code,
+        label: data.voucher.label,
+        scope: data.voucher.scope || scope,
+        discount_type: data.voucher.discount_type,
+        discount_value: Number(data.voucher.discount_value) || 0,
+        min_spend: Number(data.voucher.min_spend) || 0,
+        max_discount: data.voucher.max_discount != null ? Number(data.voucher.max_discount) : null,
+        discount_amount: Number(data.discount_amount) || 0,
+      });
+
+      renderVoucherUI(scope);
+      setVoucherFeedback(scope, "Saved " + peso(Number(data.discount_amount) || 0) + " with " + data.voucher.code + "!", "success");
+      showToast((scope === "shipping" ? "Shipping voucher " : "Item voucher ") + data.voucher.code + " applied!");
+    } catch (err) {
+      setVoucherFeedback(scope, "Cannot verify voucher right now. Make sure XAMPP is running.", "error");
+    } finally {
+      if (refs.applyBtn) {
+        refs.applyBtn.disabled = false;
+        refs.applyBtn.textContent = "Apply";
+      }
+    }
   }
 
   function selectedPayment() {
@@ -792,6 +1130,9 @@
         loadRegions();
       }
       validateField("addrCountry");
+      populateVoucherDropdowns();
+      updateVoucherAccordionBadge();
+      renderSummary();
     });
 
     addrEl.region().addEventListener("change", () => {
@@ -990,12 +1331,15 @@
       customer_name: String(data.get("fullName") || "").trim(),
       customer_email: String(data.get("email") || "").trim().toLowerCase(),
       mobile_number: String(data.get("mobile") || "").trim(),
+      delivery_country: getSelectedCountry(),
       delivery_address: composeFullAddress(),
       order_notes: String(data.get("notes") || "").trim(),
       items_json: items,
       total_amount: totals.total,
       payment_method: payment === "gcash" ? "Online Payment" : "COD",
       gcash_reference: payment === "gcash" ? gcashRef : "",
+      voucher_code: appliedItemVoucher ? appliedItemVoucher.code : "",
+      shipping_voucher_code: appliedShippingVoucher ? appliedShippingVoucher.code : "",
     };
 
     setPlacingState(true);
@@ -1019,6 +1363,14 @@
 
       if (!response.ok || !result || result.success !== true) {
         if (result && result.errors) {
+          if (result.errors.voucher_code) {
+            if (el.voucherAccordion) el.voucherAccordion.open = true;
+            setVoucherFeedback("item", result.errors.voucher_code, "error");
+          }
+          if (result.errors.shipping_voucher_code) {
+            if (el.voucherAccordion) el.voucherAccordion.open = true;
+            setVoucherFeedback("shipping", result.errors.shipping_voucher_code, "error");
+          }
           Object.keys(result.errors).forEach((key) => {
             if (SERVER_FIELD_MAP[key]) setError(SERVER_FIELD_MAP[key], result.errors[key]);
           });
@@ -1052,9 +1404,15 @@
             lineTotal: unitPrice * i.qty,
           };
         }),
+        voucherCode: result.voucher_code || null,
+        voucherLabel: result.voucher_label || null,
+        shippingVoucherCode: result.shipping_voucher_code || null,
+        shippingVoucherLabel: result.shipping_voucher_label || null,
         totals: {
           subtotal: Number(result.subtotal),
           shipping: Number(result.shipping),
+          discount: Number(result.discount_amount) || 0,
+          shippingDiscount: Number(result.shipping_discount_amount) || 0,
           total: Number(result.total_amount),
         },
         date: new Date(result.created_at || Date.now()).toLocaleString("en-PH", {
@@ -1066,14 +1424,20 @@
       lastConfirmedOrder = order;
       showConfirmation(order);
 
-      // Clear cart, reset form & refresh live stock after the order is saved
+      // Clear cart, vouchers, reset form & refresh live stock/vouchers after the order is saved
       cart = [];
+      appliedItemVoucher = null;
+      appliedShippingVoucher = null;
+      setVoucherFeedback("item", "", "");
+      setVoucherFeedback("shipping", "", "");
       saveCart();
       renderCart();
+      renderVoucherUI("item");
+      renderVoucherUI("shipping");
       el.form.reset();
       resetAddressSelector();
       updatePaymentUI();
-      await loadProductsFromServer();
+      await Promise.all([loadProductsFromServer(), loadPublicVouchers()]);
       renderProducts();
     } catch (err) {
       const message =
@@ -1099,6 +1463,28 @@
     $("#confirmItems").innerHTML = summaryListHTML(order.items);
     $("#confirmSubtotal").textContent = peso(order.totals.subtotal);
     $("#confirmShipping").textContent = order.totals.shipping === 0 ? "FREE" : peso(order.totals.shipping);
+    const confirmDiscRow = $("#confirmDiscountRow");
+    if (confirmDiscRow) {
+      const hasDisc = Number(order.totals.discount) > 0;
+      confirmDiscRow.hidden = !hasDisc;
+      if (hasDisc) {
+        const codeEl = $("#confirmDiscountCode");
+        if (codeEl) codeEl.textContent = order.voucherCode ? "(" + order.voucherCode + ")" : "";
+        const valEl = $("#confirmDiscount");
+        if (valEl) valEl.textContent = "−" + peso(order.totals.discount);
+      }
+    }
+    const confirmShipDiscRow = $("#confirmShippingDiscountRow");
+    if (confirmShipDiscRow) {
+      const hasShipDisc = Number(order.totals.shippingDiscount) > 0;
+      confirmShipDiscRow.hidden = !hasShipDisc;
+      if (hasShipDisc) {
+        const codeEl = $("#confirmShippingDiscountCode");
+        if (codeEl) codeEl.textContent = order.shippingVoucherCode ? "(" + order.shippingVoucherCode + ")" : "";
+        const valEl = $("#confirmShippingDiscount");
+        if (valEl) valEl.textContent = "−" + peso(order.totals.shippingDiscount);
+      }
+    }
     $("#confirmTotal").textContent = peso(order.totals.total);
 
     if (el.receiptStatusNote) {
@@ -1185,6 +1571,16 @@
       "<div class='totals'>" +
       "<div class='trow'><span>Subtotal</span><span>" + escapeHTML(peso(order.totals.subtotal)) + "</span></div>" +
       "<div class='trow'><span>Shipping</span><span>" + escapeHTML(shippingText) + "</span></div>" +
+      (Number(order.totals.discount) > 0
+        ? "<div class='trow' style='color:#2E6A3E'><span>Item Discount" +
+          (order.voucherCode ? " (" + escapeHTML(order.voucherCode) + ")" : "") +
+          "</span><span>−" + escapeHTML(peso(order.totals.discount)) + "</span></div>"
+        : "") +
+      (Number(order.totals.shippingDiscount) > 0
+        ? "<div class='trow' style='color:#2E6A3E'><span>Shipping Discount" +
+          (order.shippingVoucherCode ? " (" + escapeHTML(order.shippingVoucherCode) + ")" : "") +
+          "</span><span>−" + escapeHTML(peso(order.totals.shippingDiscount)) + "</span></div>"
+        : "") +
       "<div class='trow grand'><span>Total Paid / Due</span><span>" + escapeHTML(peso(order.totals.total)) + "</span></div>" +
       "</div>" +
       "</div>" +
@@ -1359,6 +1755,36 @@
     });
     if (el.downloadReceiptBtn) el.downloadReceiptBtn.addEventListener("click", downloadReceipt);
     if (el.emailReceiptBtn) el.emailReceiptBtn.addEventListener("click", handleEmailReceipt);
+
+    // Dual vouchers (Item + Shipping) dropdown & code inputs
+    ["item", "shipping"].forEach((scope) => {
+      const refs = getVoucherRefs(scope);
+      const removeBtn = scope === "shipping" ? el.removeShippingVoucherBtn : el.removeVoucherBtn;
+      if (refs.select) {
+        refs.select.addEventListener("change", () => {
+          const code = refs.select.value;
+          if (!code) {
+            if (refs.getApplied()) removeVoucher(scope, false);
+          } else {
+            applyVoucher(scope, code);
+          }
+        });
+      }
+      if (refs.applyBtn) refs.applyBtn.addEventListener("click", () => applyVoucher(scope));
+      if (removeBtn) removeBtn.addEventListener("click", () => removeVoucher(scope, false));
+      if (refs.input) {
+        refs.input.addEventListener("input", () => {
+          refs.input.value = refs.input.value.toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 40);
+          if (refs.feedback && refs.feedback.textContent) setVoucherFeedback(scope, "", "");
+        });
+        refs.input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            applyVoucher(scope);
+          }
+        });
+      }
+    });
 
     $$('input[name="payment"]', el.form).forEach((r) => r.addEventListener("change", updatePaymentUI));
 
@@ -1625,6 +2051,28 @@
       .join("");
     $("#trackSubtotalOut").textContent = peso(order.subtotal || 0);
     $("#trackShippingOut").textContent = Number(order.shipping) === 0 ? "FREE" : peso(order.shipping);
+    const trackDiscRow = $("#trackDiscountRow");
+    if (trackDiscRow) {
+      const hasDisc = Number(order.discount_amount) > 0;
+      trackDiscRow.hidden = !hasDisc;
+      if (hasDisc) {
+        const codeEl = $("#trackDiscountCode");
+        if (codeEl) codeEl.textContent = order.voucher_code ? "(" + order.voucher_code + ")" : "";
+        const valEl = $("#trackDiscount");
+        if (valEl) valEl.textContent = "−" + peso(order.discount_amount);
+      }
+    }
+    const trackShipDiscRow = $("#trackShippingDiscountRow");
+    if (trackShipDiscRow) {
+      const hasShipDisc = Number(order.shipping_discount_amount) > 0;
+      trackShipDiscRow.hidden = !hasShipDisc;
+      if (hasShipDisc) {
+        const codeEl = $("#trackShippingDiscountCode");
+        if (codeEl) codeEl.textContent = order.shipping_voucher_code ? "(" + order.shipping_voucher_code + ")" : "";
+        const valEl = $("#trackShippingDiscount");
+        if (valEl) valEl.textContent = "−" + peso(order.shipping_discount_amount);
+      }
+    }
     $("#trackTotalOut").textContent = peso(order.total_amount || 0);
 
     if (resultEl) resultEl.hidden = false;
@@ -1704,6 +2152,22 @@
         if (lbImg) lbImg.src = qrUrl;
         if (dlLink) dlLink.href = qrUrl;
       }
+      if (data.shipping_fee_ph != null && !Number.isNaN(Number(data.shipping_fee_ph))) {
+        shippingConfig.ph = Math.max(0, Number(data.shipping_fee_ph));
+      }
+      if (data.shipping_fee_intl != null && !Number.isNaN(Number(data.shipping_fee_intl))) {
+        shippingConfig.intl = Math.max(0, Number(data.shipping_fee_intl));
+      }
+      if (data.free_shipping_min != null && !Number.isNaN(Number(data.free_shipping_min))) {
+        shippingConfig.freeMin = Math.max(0, Number(data.free_shipping_min));
+      }
+      const drawerNote = $(".drawer-note");
+      if (drawerNote) {
+        drawerNote.textContent =
+          shippingConfig.freeMin > 0
+            ? "Shipping: " + pesoShort(shippingConfig.ph) + " (PH) · " + pesoShort(shippingConfig.intl) + " (Intl). Free delivery on orders " + pesoShort(shippingConfig.freeMin) + " and up."
+            : "Shipping: " + pesoShort(shippingConfig.ph) + " (Philippines) · " + pesoShort(shippingConfig.intl) + " (International).";
+      }
     } catch (e) {
       /* keep fallback display if offline */
     }
@@ -1712,7 +2176,7 @@
   /* ---------- Init ---------- */
   async function init() {
     el.year.textContent = new Date().getFullYear();
-    await Promise.all([loadProductsFromServer(), loadPaymentConfig()]);
+    await Promise.all([loadProductsFromServer(), loadPaymentConfig(), loadPublicVouchers()]);
     renderProducts();
     renderCart();
     buildQR();

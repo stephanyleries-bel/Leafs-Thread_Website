@@ -24,10 +24,47 @@ CREATE TABLE IF NOT EXISTS orders (
   gcash_reference   VARCHAR(40)    NULL,
   order_status      VARCHAR(30)    NOT NULL DEFAULT 'pending_verification',
   status_note       VARCHAR(255)   NULL,
-  created_at        TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  voucher_code             VARCHAR(40)    NULL,
+  discount_amount          DECIMAL(10,2)  NOT NULL DEFAULT 0.00,
+  shipping_voucher_code    VARCHAR(40)    NULL,
+  shipping_discount_amount DECIMAL(10,2)  NOT NULL DEFAULT 0.00,
+  created_at               TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uq_tracking_id (tracking_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS vouchers (
+  id                INT UNSIGNED   NOT NULL AUTO_INCREMENT,
+  code              VARCHAR(40)    NOT NULL,
+  description       VARCHAR(180)   NULL,
+  voucher_scope     VARCHAR(20)    NOT NULL DEFAULT 'item',
+  visibility        VARCHAR(20)    NOT NULL DEFAULT 'public',
+  discount_type     VARCHAR(20)    NOT NULL DEFAULT 'percent',
+  discount_value    DECIMAL(10,2)  NOT NULL DEFAULT 0.00,
+  min_spend         DECIMAL(10,2)  NOT NULL DEFAULT 0.00,
+  max_discount      DECIMAL(10,2)  NULL,
+  usage_limit       INT UNSIGNED   NULL,
+  used_count        INT UNSIGNED   NOT NULL DEFAULT 0,
+  per_customer_once TINYINT(1)     NOT NULL DEFAULT 0,
+  expires_at        DATETIME       NULL,
+  is_active         TINYINT(1)     NOT NULL DEFAULT 1,
+  created_by        VARCHAR(150)   NULL,
+  created_at        TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_voucher_code (code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS store_settings (
+  setting_key   VARCHAR(64)  NOT NULL,
+  setting_value VARCHAR(255) NOT NULL,
+  updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (setting_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO store_settings (setting_key, setting_value) VALUES
+  ('shipping_fee_ph', '40.00'),
+  ('shipping_fee_intl', '120.00'),
+  ('free_shipping_min', '2500.00');
 
 CREATE TABLE IF NOT EXISTS admins (
   id                INT UNSIGNED   NOT NULL AUTO_INCREMENT,

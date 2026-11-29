@@ -46,8 +46,15 @@ $ART_OPTIONS = [
 
 $products     = [];
 $orders       = [];
+$vouchers     = [];
 $managers     = [];
+$shippingSettings = [
+    'shipping_fee_ph'   => 40.0,
+    'shipping_fee_intl' => 120.0,
+    'free_shipping_min' => 2500.0,
+];
 $pendingCount = 0;
+$activeVouchersCount = 0;
 $totalRevenue = 0.0;
 $gcashCount   = 0;
 $codCount     = 0;
@@ -266,7 +273,7 @@ try {
                 $flashError = 'Invalid order status update request.';
             } else {
                 $pdo->beginTransaction();
-                $selOrd = $pdo->prepare('SELECT id, tracking_id, order_status, items_json FROM orders WHERE id = :id FOR UPDATE');
+                $selOrd = $pdo->prepare('SELECT id, tracking_id, order_status, items_json, voucher_code, shipping_voucher_code FROM orders WHERE id = :id FOR UPDATE');
                 $selOrd->execute([':id' => $orderId]);
                 $ordRow = $selOrd->fetch();
 
@@ -313,6 +320,17 @@ try {
                                     ':id'       => (int)$pRow['id'],
                                 ]);
                             }
+
+                            // Restore voucher redemption slots if this order used item and/or shipping vouchers
+                            $restV = $pdo->prepare(
+                                'UPDATE vouchers SET used_count = GREATEST(0, used_count - 1) WHERE code = :code'
+                            );
+                            foreach (['voucher_code', 'shipping_voucher_code'] as $vCol) {
+                                $usedCode = trim((string)($ordRow[$vCol] ?? ''));
+                                if ($usedCode !== '') {
+                                    $restV->execute([':code' => $usedCode]);
+                                }
+                            }
                         }
 
                         $updOrd = $pdo->prepare(
@@ -334,6 +352,250 @@ try {
                         $flashSuccess = $labels[$newStatus] ?? 'Order updated.';
                     }
                 }
+            }
+        } elseif ($action === 'add_voucher') {
+            $code = strtoupper(trim((string)($_POST['code'] ?? '')));
+            $code = preg_replace('/\s+/', '', $code) ?? '';
+            $voucherScope  = trim((string)($_POST['voucher_scope'] ?? 'item'));
+            $visibility    = trim((string)($_POST['visibility'] ?? 'public'));
+            $discountType  = trim((string)($_POST['discount_type'] ?? 'percent'));
+            $discountValue = isset($_POST['discount_value']) && is_numeric($_POST['discount_value'])
+                ? round((float)$_POST['discount_value'], 2) : 0.0;
+            $minSpend = isset($_POST['min_spend']) && $_POST['min_spend'] !== '' && is_numeric($_POST['min_spend'])
+                ? max(0.0, round((float)$_POST['min_spend'], 2)) : 0.0;
+            $maxDiscountRaw = trim((string)($_POST['max_discount'] ?? ''));
+            $maxDiscount = ($maxDiscountRaw !== '' && is_numeric($maxDiscountRaw) && (float)$maxDiscountRaw > 0)
+                ? round((float)$maxDiscountRaw, 2) : null;
+            $accessMode = trim((string)($_POST['access_mode'] ?? 'one_time'));
+            $customLimitRaw = trim((string)($_POST['usage_limit'] ?? ''));
+            $perCustomerOnce = !empty($_POST['per_customer_once']) ? 1 : 0;
+            $expiresRaw = trim((string)($_POST['expires_at'] ?? ''));
+            $description = mb_substr(trim((string)($_POST['description'] ?? '')), 0, 180);
+
+            if (!in_array($voucherScope, ['item', 'shipping'], true)) {
+                $voucherScope = 'item';
+            }
+            if (!in_array($visibility, ['public', 'private'], true)) {
+                $visibility = 'public';
+            }
+            if ($voucherScope === 'item' && $discountType === 'free_shipping') {
+                $voucherScope = 'shipping';
+            }
+
+            $usageLimit = null;
+            if ($accessMode === 'one_time') {
+                $usageLimit = 1;
+            } elseif ($accessMode === 'limited') {
+                $usageLimit = (is_numeric($customLimitRaw) && (int)$customLimitRaw >= 1) ? (int)$customLimitRaw : 0;
+            }
+
+            $expiresAt = null;
+            if ($expiresRaw !== '') {
+                $ts = strtotime(str_replace('T', ' ', $expiresRaw));
+                if ($ts === false) {
+                    $flashError = 'Please enter a valid expiration date and time.';
+                } else {
+                    $expiresAt = date('Y-m-d H:i:s', $ts);
+                }
+            }
+
+            if ($flashError === '') {
+                if (!preg_match('/^[A-Z0-9_-]{3,40}$/', $code)) {
+                    $flashError = 'Voucher code must be 3–40 characters (letters, numbers, - or _).';
+                } elseif (!in_array($discountType, ['percent', 'fixed', 'free_shipping'], true)) {
+                    $flashError = 'Invalid discount type selected.';
+                } elseif ($discountType === 'percent' && ($discountValue <= 0 || $discountValue > 100)) {
+                    $flashError = 'Percentage discount must be between 1% and 100%.';
+                } elseif ($discountType === 'fixed' && ($discountValue <= 0 || $discountValue > 999999)) {
+                    $flashError = 'Fixed discount amount must be greater than ₱0.';
+                } elseif ($accessMode === 'limited' && ($usageLimit === null || $usageLimit < 1)) {
+                    $flashError = 'Please enter a valid usage limit (at least 1) for limited-use vouchers.';
+                } else {
+                    if ($discountType === 'free_shipping') {
+                        $discountValue = 0.0;
+                        $maxDiscount   = null;
+                    } elseif ($discountType === 'fixed') {
+                        $maxDiscount = null;
+                    }
+
+                    $chkCode = $pdo->prepare('SELECT id FROM vouchers WHERE code = :code LIMIT 1');
+                    $chkCode->execute([':code' => $code]);
+                    if ($chkCode->fetch()) {
+                        $flashError = 'Voucher code "' . $code . '" already exists. Please use a different code.';
+                    } else {
+                        $insV = $pdo->prepare(
+                            'INSERT INTO vouchers
+                               (code, description, voucher_scope, visibility, discount_type, discount_value, min_spend, max_discount,
+                                usage_limit, per_customer_once, expires_at, is_active, created_by)
+                             VALUES
+                               (:code, :description, :voucher_scope, :visibility, :discount_type, :discount_value, :min_spend, :max_discount,
+                                :usage_limit, :per_customer_once, :expires_at, 1, :created_by)'
+                        );
+                        $insV->execute([
+                            ':code'              => $code,
+                            ':description'       => $description !== '' ? $description : null,
+                            ':voucher_scope'     => $voucherScope,
+                            ':visibility'        => $visibility,
+                            ':discount_type'     => $discountType,
+                            ':discount_value'    => number_format($discountValue, 2, '.', ''),
+                            ':min_spend'         => number_format($minSpend, 2, '.', ''),
+                            ':max_discount'      => $maxDiscount !== null ? number_format($maxDiscount, 2, '.', '') : null,
+                            ':usage_limit'       => $usageLimit,
+                            ':per_customer_once' => $perCustomerOnce,
+                            ':expires_at'        => $expiresAt,
+                            ':created_by'        => $adminName,
+                        ]);
+                        $scopeText = $voucherScope === 'shipping' ? 'Shipping' : 'Item';
+                        $visText   = $visibility === 'public' ? 'shown in checkout dropdown' : 'code-only (hidden from dropdown)';
+                        $flashSuccess = $scopeText . ' voucher "' . $code . '" created (' . $visText . ')!';
+                    }
+                }
+            }
+        } elseif ($action === 'update_voucher') {
+            $voucherId = (int)($_POST['voucher_id'] ?? 0);
+            $code = strtoupper(trim((string)($_POST['code'] ?? '')));
+            $code = preg_replace('/\s+/', '', $code) ?? '';
+            $voucherScope  = trim((string)($_POST['voucher_scope'] ?? 'item'));
+            $visibility    = trim((string)($_POST['visibility'] ?? 'public'));
+            $discountType  = trim((string)($_POST['discount_type'] ?? 'percent'));
+            $discountValue = isset($_POST['discount_value']) && is_numeric($_POST['discount_value'])
+                ? round((float)$_POST['discount_value'], 2) : 0.0;
+            $minSpend = isset($_POST['min_spend']) && $_POST['min_spend'] !== '' && is_numeric($_POST['min_spend'])
+                ? max(0.0, round((float)$_POST['min_spend'], 2)) : 0.0;
+            $maxDiscountRaw = trim((string)($_POST['max_discount'] ?? ''));
+            $maxDiscount = ($maxDiscountRaw !== '' && is_numeric($maxDiscountRaw) && (float)$maxDiscountRaw > 0)
+                ? round((float)$maxDiscountRaw, 2) : null;
+            $accessMode = trim((string)($_POST['access_mode'] ?? 'one_time'));
+            $customLimitRaw = trim((string)($_POST['usage_limit'] ?? ''));
+            $perCustomerOnce = !empty($_POST['per_customer_once']) ? 1 : 0;
+            $expiresRaw = trim((string)($_POST['expires_at'] ?? ''));
+            $description = mb_substr(trim((string)($_POST['description'] ?? '')), 0, 180);
+
+            if (!in_array($voucherScope, ['item', 'shipping'], true)) {
+                $voucherScope = 'item';
+            }
+            if (!in_array($visibility, ['public', 'private'], true)) {
+                $visibility = 'public';
+            }
+            if ($voucherScope === 'item' && $discountType === 'free_shipping') {
+                $voucherScope = 'shipping';
+            }
+
+            $usageLimit = null;
+            if ($accessMode === 'one_time') {
+                $usageLimit = 1;
+            } elseif ($accessMode === 'limited') {
+                $usageLimit = (is_numeric($customLimitRaw) && (int)$customLimitRaw >= 1) ? (int)$customLimitRaw : 0;
+            }
+
+            $expiresAt = null;
+            if ($expiresRaw !== '') {
+                $ts = strtotime(str_replace('T', ' ', $expiresRaw));
+                if ($ts === false) {
+                    $flashError = 'Please enter a valid expiration date and time.';
+                } else {
+                    $expiresAt = date('Y-m-d H:i:s', $ts);
+                }
+            }
+
+            if ($flashError === '') {
+                if ($voucherId <= 0) {
+                    $flashError = 'Invalid voucher selected.';
+                } elseif (!preg_match('/^[A-Z0-9_-]{3,40}$/', $code)) {
+                    $flashError = 'Voucher code must be 3–40 characters (letters, numbers, - or _).';
+                } elseif (!in_array($discountType, ['percent', 'fixed', 'free_shipping'], true)) {
+                    $flashError = 'Invalid discount type selected.';
+                } elseif ($discountType === 'percent' && ($discountValue <= 0 || $discountValue > 100)) {
+                    $flashError = 'Percentage discount must be between 1% and 100%.';
+                } elseif ($discountType === 'fixed' && ($discountValue <= 0 || $discountValue > 999999)) {
+                    $flashError = 'Fixed discount amount must be greater than ₱0.';
+                } elseif ($accessMode === 'limited' && ($usageLimit === null || $usageLimit < 1)) {
+                    $flashError = 'Please enter a valid usage limit (at least 1) for limited-use vouchers.';
+                } else {
+                    if ($discountType === 'free_shipping') {
+                        $discountValue = 0.0;
+                        $maxDiscount   = null;
+                    } elseif ($discountType === 'fixed') {
+                        $maxDiscount = null;
+                    }
+
+                    $chkCode = $pdo->prepare('SELECT id FROM vouchers WHERE code = :code AND id <> :id LIMIT 1');
+                    $chkCode->execute([':code' => $code, ':id' => $voucherId]);
+                    if ($chkCode->fetch()) {
+                        $flashError = 'Another voucher already uses code "' . $code . '". Please choose a different code.';
+                    } else {
+                        $updV = $pdo->prepare(
+                            'UPDATE vouchers
+                             SET code = :code,
+                                 description = :description,
+                                 voucher_scope = :voucher_scope,
+                                 visibility = :visibility,
+                                 discount_type = :discount_type,
+                                 discount_value = :discount_value,
+                                 min_spend = :min_spend,
+                                 max_discount = :max_discount,
+                                 usage_limit = :usage_limit,
+                                 per_customer_once = :per_customer_once,
+                                 expires_at = :expires_at
+                             WHERE id = :id'
+                        );
+                        $updV->execute([
+                            ':code'              => $code,
+                            ':description'       => $description !== '' ? $description : null,
+                            ':voucher_scope'     => $voucherScope,
+                            ':visibility'        => $visibility,
+                            ':discount_type'     => $discountType,
+                            ':discount_value'    => number_format($discountValue, 2, '.', ''),
+                            ':min_spend'         => number_format($minSpend, 2, '.', ''),
+                            ':max_discount'      => $maxDiscount !== null ? number_format($maxDiscount, 2, '.', '') : null,
+                            ':usage_limit'       => $usageLimit,
+                            ':per_customer_once' => $perCustomerOnce,
+                            ':expires_at'        => $expiresAt,
+                            ':id'                => $voucherId,
+                        ]);
+                        $flashSuccess = 'Updated voucher "' . $code . '" successfully!';
+                    }
+                }
+            }
+        } elseif ($action === 'toggle_voucher') {
+            $voucherId = (int)($_POST['voucher_id'] ?? 0);
+            if ($voucherId > 0) {
+                $selV = $pdo->prepare('SELECT id, code, is_active FROM vouchers WHERE id = :id LIMIT 1');
+                $selV->execute([':id' => $voucherId]);
+                $vRow = $selV->fetch();
+                if ($vRow) {
+                    $nextState = ((int)$vRow['is_active'] === 1) ? 0 : 1;
+                    $updV = $pdo->prepare('UPDATE vouchers SET is_active = :active WHERE id = :id');
+                    $updV->execute([':active' => $nextState, ':id' => $voucherId]);
+                    $flashSuccess = $nextState === 1
+                        ? 'Voucher "' . $vRow['code'] . '" is now Active.'
+                        : 'Voucher "' . $vRow['code'] . '" has been Paused.';
+                }
+            }
+        } elseif ($action === 'delete_voucher') {
+            $voucherId = (int)($_POST['voucher_id'] ?? 0);
+            if ($voucherId > 0) {
+                $delV = $pdo->prepare('DELETE FROM vouchers WHERE id = :id');
+                $delV->execute([':id' => $voucherId]);
+                $flashSuccess = 'Voucher code deleted.';
+            }
+        } elseif ($action === 'update_shipping_settings') {
+            $feePh   = isset($_POST['shipping_fee_ph']) && is_numeric($_POST['shipping_fee_ph']) ? round((float)$_POST['shipping_fee_ph'], 2) : -1.0;
+            $feeIntl = isset($_POST['shipping_fee_intl']) && is_numeric($_POST['shipping_fee_intl']) ? round((float)$_POST['shipping_fee_intl'], 2) : -1.0;
+            $freeMin = isset($_POST['free_shipping_min']) && is_numeric($_POST['free_shipping_min']) ? round((float)$_POST['free_shipping_min'], 2) : -1.0;
+
+            if ($feePh < 0 || $feePh > 99999 || $feeIntl < 0 || $feeIntl > 99999 || $freeMin < 0 || $freeMin > 999999) {
+                $flashError = 'Please enter valid shipping fee amounts (₱0 or higher).';
+            } else {
+                $upSet = $pdo->prepare(
+                    'INSERT INTO store_settings (setting_key, setting_value)
+                     VALUES (:k, :v)
+                     ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
+                );
+                $upSet->execute([':k' => 'shipping_fee_ph', ':v' => number_format($feePh, 2, '.', '')]);
+                $upSet->execute([':k' => 'shipping_fee_intl', ':v' => number_format($feeIntl, 2, '.', '')]);
+                $upSet->execute([':k' => 'free_shipping_min', ':v' => number_format($freeMin, 2, '.', '')]);
+                $flashSuccess = 'Shipping fee settings updated! Storefront checkout will use the new rates immediately.';
             }
         } elseif ($action === 'approve_manager' || $action === 'reject_manager') {
             if (!$isMainManager) {
@@ -360,6 +622,17 @@ try {
 
     $products = $pdo->query('SELECT * FROM products ORDER BY id DESC')->fetchAll();
     $orders   = $pdo->query('SELECT * FROM orders ORDER BY created_at DESC LIMIT 100')->fetchAll();
+    $vouchers = $pdo->query('SELECT * FROM vouchers ORDER BY is_active DESC, id DESC')->fetchAll();
+    $shippingSettings = get_shipping_settings($pdo);
+
+    foreach ($vouchers as $v) {
+        $isAct = (int)($v['is_active'] ?? 0) === 1;
+        $isExp = !empty($v['expires_at']) && strtotime((string)$v['expires_at']) < time();
+        $isMax = ($v['usage_limit'] !== null && (int)$v['used_count'] >= (int)$v['usage_limit']);
+        if ($isAct && !$isExp && !$isMax) {
+            $activeVouchersCount++;
+        }
+    }
 
     if ($isMainManager) {
         $managers = $pdo->query(
@@ -566,7 +839,7 @@ function peso(float $amount): string
               <p class="panel-lead">New items immediately appear on the customer storefront so shoppers can add them to their cart.</p>
             </div>
 
-            <form method="POST" action="admin.php#products" enctype="multipart/form-data" class="admin-form">
+            <form method="POST" action="admin.php#products" enctype="multipart/form-data" class="admin-form" id="addProductForm">
               <input type="hidden" name="action" value="add_product">
               <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
 
@@ -737,6 +1010,381 @@ function peso(float $amount): string
         </div>
       </section>
 
+      <!-- Discounts & Vouchers Management -->
+      <section class="admin-section" id="vouchers">
+        <!-- Shipping Fee Settings -->
+        <div class="admin-panel" style="margin-bottom:1.5rem;">
+          <div class="panel-header">
+            <p class="eyebrow">Delivery Rates</p>
+            <h2>Shipping Fee <em>Settings</em></h2>
+            <p class="panel-lead">Automatically applies the Philippines rate for PH addresses and the International rate for all other countries. Set Free Shipping Minimum to <strong>0</strong> to disable automatic free shipping.</p>
+          </div>
+
+          <form method="POST" action="admin.php#vouchers" class="admin-form" id="shippingSettingsForm">
+            <input type="hidden" name="action" value="update_shipping_settings">
+            <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+
+            <div class="shipping-settings-grid">
+              <div class="form-group">
+                <label for="shippingFeePh">Philippines Shipping Fee (₱) <span class="req">*</span></label>
+                <input type="number" id="shippingFeePh" name="shipping_fee_ph" min="0" step="0.01" value="<?= h((string)$shippingSettings['shipping_fee_ph']) ?>" required>
+              </div>
+              <div class="form-group">
+                <label for="shippingFeeIntl">Other Countries Shipping Fee (₱) <span class="req">*</span></label>
+                <input type="number" id="shippingFeeIntl" name="shipping_fee_intl" min="0" step="0.01" value="<?= h((string)$shippingSettings['shipping_fee_intl']) ?>" required>
+              </div>
+              <div class="form-group">
+                <label for="freeShippingMin">Free Shipping Minimum Order (₱) <span class="req">*</span></label>
+                <input type="number" id="freeShippingMin" name="free_shipping_min" min="0" step="0.01" value="<?= h((string)$shippingSettings['free_shipping_min']) ?>" required>
+              </div>
+              <div class="form-group shipping-settings-btn-wrap">
+                <button type="submit" class="btn btn-primary btn-block">Save Shipping Fees</button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <div class="admin-two-col">
+          <!-- Create Voucher Form -->
+          <div class="admin-panel">
+            <div class="panel-header">
+              <p class="eyebrow">Promotions</p>
+              <h2>Create <em>Discount / Voucher</em></h2>
+              <p class="panel-lead">Issue one-time access codes, limited-use vouchers, or open promo discounts that shoppers can redeem at checkout.</p>
+            </div>
+
+            <form method="POST" action="admin.php#vouchers" class="admin-form" id="voucherCreateForm">
+              <input type="hidden" name="action" value="add_voucher">
+              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+
+              <div class="form-group">
+                <label for="voucherCode">Voucher Code <span class="req">*</span></label>
+                <div class="voucher-code-input-row">
+                  <input type="text" id="voucherCode" name="code" placeholder="e.g. LEAF10 or WELCOME100" maxlength="40" autocomplete="off" required>
+                  <button type="button" class="btn btn-outline btn-sm" id="generateVoucherBtn">Generate</button>
+                </div>
+                <small class="field-hint">Letters, numbers, dashes (-), or underscores (_). Automatically uppercased.</small>
+              </div>
+
+              <div class="admin-form-row">
+                <div class="form-group">
+                  <label for="voucherScope">Voucher Category <span class="req">*</span></label>
+                  <select id="voucherScope" name="voucher_scope" class="form-select">
+                    <option value="item">Item Discount Voucher</option>
+                    <option value="shipping">Shipping Fee Voucher</option>
+                  </select>
+                </div>
+
+                <div class="form-group">
+                  <label for="voucherVisibility">Availability <span class="req">*</span></label>
+                  <select id="voucherVisibility" name="visibility" class="form-select">
+                    <option value="public">Public (Available to all in dropdown)</option>
+                    <option value="private">Private (Specific code only)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="admin-form-row">
+                <div class="form-group">
+                  <label for="discountType">Discount Type <span class="req">*</span></label>
+                  <select id="discountType" name="discount_type" class="form-select">
+                    <option value="percent" data-scopes="item,shipping">Percentage (% Off)</option>
+                    <option value="fixed" data-scopes="item,shipping">Fixed Amount (₱ Off)</option>
+                    <option value="free_shipping" data-scopes="shipping">Free Shipping (100% Off Fee)</option>
+                  </select>
+                </div>
+
+                <div class="form-group" id="discountValueGroup">
+                  <label for="discountValue" id="discountValueLabel">Discount Value (%) <span class="req">*</span></label>
+                  <input type="number" id="discountValue" name="discount_value" min="1" max="100" step="0.01" value="10" required>
+                </div>
+              </div>
+
+              <div class="admin-form-row">
+                <div class="form-group">
+                  <label for="minSpend">Minimum Order (₱) <span class="optional">(optional)</span></label>
+                  <input type="number" id="minSpend" name="min_spend" min="0" step="0.01" value="0" placeholder="0 = no minimum">
+                </div>
+
+                <div class="form-group" id="maxDiscountGroup">
+                  <label for="maxDiscount">Max Discount Cap (₱) <span class="optional">(optional)</span></label>
+                  <input type="number" id="maxDiscount" name="max_discount" min="1" step="0.01" placeholder="e.g. 300">
+                </div>
+              </div>
+
+              <div class="admin-form-row">
+                <div class="form-group">
+                  <label for="accessMode">Redemption Access <span class="req">*</span></label>
+                  <select id="accessMode" name="access_mode" class="form-select">
+                    <option value="one_time">One-Time Access (1 use total)</option>
+                    <option value="limited">Limited Uses (Custom limit)</option>
+                    <option value="unlimited">Unlimited Uses</option>
+                  </select>
+                </div>
+
+                <div class="form-group" id="usageLimitGroup" hidden>
+                  <label for="usageLimit">Max Total Uses <span class="req">*</span></label>
+                  <input type="number" id="usageLimit" name="usage_limit" min="1" step="1" value="10" placeholder="e.g. 25">
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="checkbox-inline" for="perCustomerOnce">
+                  <input type="checkbox" id="perCustomerOnce" name="per_customer_once" value="1">
+                  <span>Limit to 1 redemption per customer (checked by email &amp; mobile number)</span>
+                </label>
+              </div>
+
+              <div class="admin-form-row">
+                <div class="form-group">
+                  <label for="voucherExpires">Expires On <span class="optional">(optional)</span></label>
+                  <input type="datetime-local" id="voucherExpires" name="expires_at">
+                </div>
+
+                <div class="form-group">
+                  <label for="voucherDesc">Label / Note <span class="optional">(optional)</span></label>
+                  <input type="text" id="voucherDesc" name="description" maxlength="180" placeholder="e.g. VIP 1-time voucher">
+                </div>
+              </div>
+
+              <button type="submit" class="btn btn-primary btn-block">Create Voucher Code</button>
+            </form>
+          </div>
+
+          <!-- Vouchers List -->
+          <div class="admin-panel">
+            <div class="panel-header">
+              <p class="eyebrow">Active &amp; Past Codes</p>
+              <h2>Discount <em>Vouchers</em> (<?= $activeVouchersCount ?> active / <?= count($vouchers) ?> total)</h2>
+              <p class="panel-lead">Click any code to copy it. You can pause, reactivate, or delete vouchers anytime.</p>
+            </div>
+
+            <?php if (empty($vouchers)): ?>
+              <p class="empty-note">No vouchers created yet. Create your first discount code on the left.</p>
+            <?php else: ?>
+              <div class="table-wrap">
+                <table class="admin-table voucher-table">
+                  <thead>
+                    <tr>
+                      <th>Code</th>
+                      <th>Offer</th>
+                      <th>Access &amp; Usage</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <?php foreach ($vouchers as $v): ?>
+                      <?php
+                        $vActive  = (int)($v['is_active'] ?? 0) === 1;
+                        $vExpStr  = (string)($v['expires_at'] ?? '');
+                        $vExpired = ($vExpStr !== '' && strtotime($vExpStr) < time());
+                        $vLimit   = $v['usage_limit'] !== null ? (int)$v['usage_limit'] : null;
+                        $vUsed    = (int)($v['used_count'] ?? 0);
+                        $vUsedUp  = ($vLimit !== null && $vUsed >= $vLimit);
+
+                        if (!$vActive) {
+                            $vStatusLabel = 'Paused';
+                            $vStatusCls   = 'status-pending';
+                        } elseif ($vExpired) {
+                            $vStatusLabel = 'Expired';
+                            $vStatusCls   = 'status-rejected';
+                        } elseif ($vUsedUp) {
+                            $vStatusLabel = 'Redeemed';
+                            $vStatusCls   = 'status-rejected';
+                        } else {
+                            $vStatusLabel = 'Active';
+                            $vStatusCls   = 'status-approved';
+                        }
+
+                        if ($vLimit === 1) {
+                            $usageText = $vUsed . ' / 1 · One-time';
+                        } elseif ($vLimit !== null) {
+                            $usageText = $vUsed . ' / ' . $vLimit . ' uses';
+                        } else {
+                            $usageText = $vUsed . ' / ∞ Unlimited';
+                        }
+                      ?>
+                      <tr>
+                        <td data-label="Code">
+                          <button type="button" class="voucher-code-pill" data-copy-code="<?= h((string)$v['code']) ?>" title="Click to copy code">
+                            <code><?= h((string)$v['code']) ?></code>
+                          </button>
+                          <?php
+                            $vScope = (string)($v['voucher_scope'] ?? (($v['discount_type'] ?? '') === 'free_shipping' ? 'shipping' : 'item'));
+                            $vVis   = (string)($v['visibility'] ?? 'public');
+                          ?>
+                          <div class="table-sub" style="margin-top:0.25rem;">
+                            <span class="mini-pill"><?= $vScope === 'shipping' ? 'Shipping' : 'Item' ?></span>
+                            <span class="mini-pill"><?= $vVis === 'private' ? 'Code-Only' : 'Public' ?></span>
+                          </div>
+                          <?php if (!empty($v['description'])): ?>
+                            <div class="table-sub"><?= h((string)$v['description']) ?></div>
+                          <?php endif; ?>
+                        </td>
+                        <td data-label="Offer">
+                          <strong><?= h(format_voucher_label($v)) ?></strong>
+                          <?php if ((float)($v['min_spend'] ?? 0) > 0): ?>
+                            <div class="table-sub">Min. spend <?= h(peso((float)$v['min_spend'])) ?></div>
+                          <?php endif; ?>
+                          <?php if ($vExpStr !== ''): ?>
+                            <div class="table-sub">Exp: <?= h(date('M j, Y g:i A', strtotime($vExpStr))) ?></div>
+                          <?php else: ?>
+                            <div class="table-sub">No expiry</div>
+                          <?php endif; ?>
+                        </td>
+                        <td data-label="Usage">
+                          <strong><?= h($usageText) ?></strong>
+                          <?php if ((int)($v['per_customer_once'] ?? 0) === 1): ?>
+                            <div class="table-sub"><span class="mini-pill">1× per customer</span></div>
+                          <?php endif; ?>
+                        </td>
+                        <td data-label="Status">
+                          <span class="status-pill <?= h($vStatusCls) ?>"><?= h($vStatusLabel) ?></span>
+                        </td>
+                        <td data-label="Action" class="cell-full">
+                          <div class="action-inline voucher-actions">
+                            <button type="button" class="btn-edit-link" data-toggle-voucher-edit="<?= (int)$v['id'] ?>">Edit</button>
+                            <form method="POST" action="admin.php#vouchers"
+                              data-confirm-title="<?= $vActive ? 'Pause Voucher?' : 'Activate Voucher?' ?>"
+                              data-confirm="<?= $vActive ? 'Pause voucher ' . h((string)$v['code']) . ' (' . h(format_voucher_label($v)) . ')? Shoppers will not be able to redeem it until reactivated.' : 'Activate voucher ' . h((string)$v['code']) . ' (' . h(format_voucher_label($v)) . ')? Shoppers will be able to redeem it right away.' ?>"
+                              data-confirm-ok="<?= $vActive ? 'Yes, Pause' : 'Yes, Activate' ?>"
+                              <?= $vActive ? 'data-confirm-variant="danger"' : '' ?>>
+                              <input type="hidden" name="action" value="toggle_voucher">
+                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                              <input type="hidden" name="voucher_id" value="<?= (int)$v['id'] ?>">
+                              <button type="submit" class="<?= $vActive ? 'btn-reject' : 'btn-approve' ?>">
+                                <?= $vActive ? 'Pause' : 'Activate' ?>
+                              </button>
+                            </form>
+                            <form method="POST" action="admin.php#vouchers"
+                              data-confirm-title="Delete Voucher?"
+                              data-confirm="Are you sure you want to permanently delete this voucher?&#10;&#10;Code: <?= h((string)$v['code']) ?>&#10;Offer: <?= h(format_voucher_label($v)) ?>&#10;Usage: <?= h($usageText) ?>&#10;&#10;This action cannot be undone."
+                              data-confirm-ok="Yes, Delete"
+                              data-confirm-variant="danger">
+                              <input type="hidden" name="action" value="delete_voucher">
+                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                              <input type="hidden" name="voucher_id" value="<?= (int)$v['id'] ?>">
+                              <button type="submit" class="btn-danger-link">Delete</button>
+                            </form>
+                          </div>
+                        </td>
+                      </tr>
+                      <?php
+                        $vEditAccess = ($vLimit === 1) ? 'one_time' : ($vLimit !== null ? 'limited' : 'unlimited');
+                        $vEditExpVal = $vExpStr !== '' ? date('Y-m-d\TH:i', strtotime($vExpStr)) : '';
+                        $vEditType   = (string)($v['discount_type'] ?? 'percent');
+                      ?>
+                      <tr class="voucher-edit-row" id="voucherEditRow-<?= (int)$v['id'] ?>" hidden>
+                        <td colspan="5" class="cell-full voucher-edit-cell">
+                          <form method="POST" action="admin.php#vouchers" class="admin-form voucher-edit-form" data-voucher-edit-form>
+                            <input type="hidden" name="action" value="update_voucher">
+                            <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                            <input type="hidden" name="voucher_id" value="<?= (int)$v['id'] ?>">
+
+                            <div class="voucher-edit-header">
+                              <strong>Edit Voucher: <code><?= h((string)$v['code']) ?></code></strong>
+                              <span class="table-sub">Used <?= $vUsed ?> time<?= $vUsed === 1 ? '' : 's' ?></span>
+                            </div>
+
+                            <div class="admin-form-row">
+                              <div class="form-group">
+                                <label>Voucher Code <span class="req">*</span></label>
+                                <input type="text" name="code" value="<?= h((string)$v['code']) ?>" maxlength="40" required data-code-input>
+                              </div>
+                              <div class="form-group">
+                                <label>Label / Note</label>
+                                <input type="text" name="description" value="<?= h((string)($v['description'] ?? '')) ?>" maxlength="180" placeholder="Optional note">
+                              </div>
+                            </div>
+
+                            <div class="admin-form-row">
+                              <div class="form-group">
+                                <label>Voucher Category <span class="req">*</span></label>
+                                <select name="voucher_scope" class="form-select" data-scope-select>
+                                  <option value="item"<?= $vScope === 'item' ? ' selected' : '' ?>>Item Discount Voucher</option>
+                                  <option value="shipping"<?= $vScope === 'shipping' ? ' selected' : '' ?>>Shipping Fee Voucher</option>
+                                </select>
+                              </div>
+                              <div class="form-group">
+                                <label>Availability <span class="req">*</span></label>
+                                <select name="visibility" class="form-select">
+                                  <option value="public"<?= $vVis === 'public' ? ' selected' : '' ?>>Public (Available to all in dropdown)</option>
+                                  <option value="private"<?= $vVis === 'private' ? ' selected' : '' ?>>Private (Specific code only)</option>
+                                </select>
+                              </div>
+                            </div>
+
+                            <div class="admin-form-row">
+                              <div class="form-group">
+                                <label>Discount Type <span class="req">*</span></label>
+                                <select name="discount_type" class="form-select" data-type-select>
+                                  <option value="percent" data-scopes="item,shipping"<?= $vEditType === 'percent' ? ' selected' : '' ?>>Percentage (% Off)</option>
+                                  <option value="fixed" data-scopes="item,shipping"<?= $vEditType === 'fixed' ? ' selected' : '' ?>>Fixed Amount (₱ Off)</option>
+                                  <option value="free_shipping" data-scopes="shipping"<?= $vEditType === 'free_shipping' ? ' selected' : '' ?>>Free Shipping (100% Off Fee)</option>
+                                </select>
+                              </div>
+                              <div class="form-group" data-val-group>
+                                <label data-val-label>Discount Value <span class="req">*</span></label>
+                                <input type="number" name="discount_value" min="1" step="0.01" value="<?= h((string)(float)$v['discount_value']) ?>" data-val-input required>
+                              </div>
+                            </div>
+
+                            <div class="admin-form-row">
+                              <div class="form-group">
+                                <label>Minimum Order (₱)</label>
+                                <input type="number" name="min_spend" min="0" step="0.01" value="<?= h((string)(float)$v['min_spend']) ?>">
+                              </div>
+                              <div class="form-group" data-max-group>
+                                <label>Max Discount Cap (₱)</label>
+                                <input type="number" name="max_discount" min="1" step="0.01" value="<?= $v['max_discount'] !== null ? h((string)(float)$v['max_discount']) : '' ?>" placeholder="Optional">
+                              </div>
+                            </div>
+
+                            <div class="admin-form-row">
+                              <div class="form-group">
+                                <label>Redemption Access <span class="req">*</span></label>
+                                <select name="access_mode" class="form-select" data-access-select>
+                                  <option value="one_time"<?= $vEditAccess === 'one_time' ? ' selected' : '' ?>>One-Time Access (1 use total)</option>
+                                  <option value="limited"<?= $vEditAccess === 'limited' ? ' selected' : '' ?>>Limited Uses (Custom limit)</option>
+                                  <option value="unlimited"<?= $vEditAccess === 'unlimited' ? ' selected' : '' ?>>Unlimited Uses</option>
+                                </select>
+                              </div>
+                              <div class="form-group" data-limit-group<?= $vEditAccess !== 'limited' ? ' hidden' : '' ?>>
+                                <label>Max Total Uses <span class="req">*</span></label>
+                                <input type="number" name="usage_limit" min="1" step="1" value="<?= $vLimit !== null ? (int)$vLimit : 10 ?>" data-limit-input>
+                              </div>
+                            </div>
+
+                            <div class="admin-form-row">
+                              <div class="form-group">
+                                <label>Expires On</label>
+                                <input type="datetime-local" name="expires_at" value="<?= h($vEditExpVal) ?>">
+                              </div>
+                              <div class="form-group" style="display:flex;align-items:flex-end;">
+                                <label class="checkbox-inline">
+                                  <input type="checkbox" name="per_customer_once" value="1"<?= (int)($v['per_customer_once'] ?? 0) === 1 ? ' checked' : '' ?>>
+                                  <span>Limit to 1× per customer</span>
+                                </label>
+                              </div>
+                            </div>
+
+                            <div class="action-inline">
+                              <button type="submit" class="btn btn-primary btn-sm">Save Voucher Changes</button>
+                              <button type="button" class="btn btn-outline btn-sm" data-cancel-voucher-edit="<?= (int)$v['id'] ?>">Cancel</button>
+                            </div>
+                          </form>
+                        </td>
+                      </tr>
+                    <?php endforeach; ?>
+                  </tbody>
+                </table>
+              </div>
+            <?php endif; ?>
+          </div>
+        </div>
+      </section>
+
       <!-- Customer Orders -->
       <section class="admin-section" id="orders">
         <div class="admin-panel">
@@ -810,7 +1458,29 @@ function peso(float $amount): string
                           <div class="table-sub">Ref: <strong><?= h((string)$o['gcash_reference']) ?></strong></div>
                         <?php endif; ?>
                       </td>
-                      <td data-label="Total"><strong><?= h(peso((float)$o['total_amount'])) ?></strong></td>
+                      <td data-label="Total">
+                        <strong><?= h(peso((float)$o['total_amount'])) ?></strong>
+                        <?php
+                          $oVoucher  = (string)($o['voucher_code'] ?? ($decoded['voucher_code'] ?? ''));
+                          $oDiscount = isset($o['discount_amount']) && (float)$o['discount_amount'] > 0
+                              ? (float)$o['discount_amount']
+                              : (float)($decoded['discount_amount'] ?? 0);
+                          $oShipVoucher  = (string)($o['shipping_voucher_code'] ?? ($decoded['shipping_voucher_code'] ?? ''));
+                          $oShipDiscount = isset($o['shipping_discount_amount']) && (float)$o['shipping_discount_amount'] > 0
+                              ? (float)$o['shipping_discount_amount']
+                              : (float)($decoded['shipping_discount_amount'] ?? 0);
+                        ?>
+                        <?php if ($oVoucher !== '' && $oDiscount > 0): ?>
+                          <div class="table-sub voucher-order-tag">
+                            Item <code><?= h($oVoucher) ?></code> (−<?= h(peso($oDiscount)) ?>)
+                          </div>
+                        <?php endif; ?>
+                        <?php if ($oShipVoucher !== '' && $oShipDiscount > 0): ?>
+                          <div class="table-sub voucher-order-tag">
+                            Ship <code><?= h($oShipVoucher) ?></code> (−<?= h(peso($oShipDiscount)) ?>)
+                          </div>
+                        <?php endif; ?>
+                      </td>
                       <td data-label="Status" class="cell-full">
                         <span class="status-pill <?= h($sInfo['cls']) ?>"><?= h($sInfo['label']) ?></span>
                         <?php if (!empty($o['status_note'])): ?>
@@ -874,6 +1544,348 @@ function peso(float $amount): string
   </main>
 
   <script src="../assets/js/confirm-modal.js"></script>
+  <script>
+    (function () {
+      const codeInput = document.getElementById('voucherCode');
+      const genBtn = document.getElementById('generateVoucherBtn');
+      const scopeSelect = document.getElementById('voucherScope');
+      const typeSelect = document.getElementById('discountType');
+      const valGroup = document.getElementById('discountValueGroup');
+      const valLabel = document.getElementById('discountValueLabel');
+      const valInput = document.getElementById('discountValue');
+      const maxGroup = document.getElementById('maxDiscountGroup');
+      const accessSelect = document.getElementById('accessMode');
+      const limitGroup = document.getElementById('usageLimitGroup');
+      const limitInput = document.getElementById('usageLimit');
+
+      if (codeInput) {
+        codeInput.addEventListener('input', function () {
+          codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 40);
+        });
+      }
+
+      if (genBtn && codeInput) {
+        genBtn.addEventListener('click', function () {
+          const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+          let part = '';
+          for (let i = 0; i < 6; i++) {
+            part += chars.charAt(Math.floor(Math.random() * chars.length));
+          }
+          codeInput.value = (scopeSelect && scopeSelect.value === 'shipping' ? 'SHIP-' : 'LT-') + part;
+          codeInput.focus();
+        });
+      }
+
+      function syncVoucherScope() {
+        if (!scopeSelect || !typeSelect) return;
+        const sc = scopeSelect.value;
+        Array.from(typeSelect.options).forEach(function (opt) {
+          const allowed = (opt.dataset.scopes || '').split(',');
+          const ok = allowed.indexOf(sc) !== -1;
+          opt.hidden = !ok;
+          opt.disabled = !ok;
+        });
+        if (sc === 'shipping') {
+          typeSelect.value = 'free_shipping';
+        } else if (typeSelect.value === 'free_shipping') {
+          typeSelect.value = 'percent';
+        }
+        syncDiscountType();
+      }
+
+      function syncDiscountType() {
+        if (!typeSelect) return;
+        const t = typeSelect.value;
+        const isShip = scopeSelect && scopeSelect.value === 'shipping';
+        if (t === 'free_shipping') {
+          if (valGroup) valGroup.hidden = true;
+          if (valInput) { valInput.required = false; valInput.value = '0'; }
+          if (maxGroup) maxGroup.hidden = true;
+        } else if (t === 'fixed') {
+          if (valGroup) valGroup.hidden = false;
+          if (valLabel) valLabel.innerHTML = (isShip ? 'Shipping Discount (₱)' : 'Discount Amount (₱)') + ' <span class="req">*</span>';
+          if (valInput) { valInput.required = true; valInput.removeAttribute('max'); valInput.min = '1'; if (valInput.value === '0') valInput.value = isShip ? '50' : '100'; }
+          if (maxGroup) maxGroup.hidden = true;
+        } else {
+          if (valGroup) valGroup.hidden = false;
+          if (valLabel) valLabel.innerHTML = (isShip ? 'Shipping Discount (%)' : 'Discount Value (%)') + ' <span class="req">*</span>';
+          if (valInput) { valInput.required = true; valInput.max = '100'; valInput.min = '1'; if (valInput.value === '0' || Number(valInput.value) > 100) valInput.value = '10'; }
+          if (maxGroup) maxGroup.hidden = false;
+        }
+      }
+
+      function syncAccessMode() {
+        if (!accessSelect) return;
+        const isLimited = accessSelect.value === 'limited';
+        if (limitGroup) limitGroup.hidden = !isLimited;
+        if (limitInput) limitInput.required = isLimited;
+      }
+
+      if (scopeSelect) {
+        scopeSelect.addEventListener('change', syncVoucherScope);
+      }
+      if (typeSelect) {
+        typeSelect.addEventListener('change', syncDiscountType);
+      }
+      if (scopeSelect) {
+        syncVoucherScope();
+      } else if (typeSelect) {
+        syncDiscountType();
+      }
+      if (accessSelect) {
+        accessSelect.addEventListener('change', syncAccessMode);
+        syncAccessMode();
+      }
+
+      function buildVoucherSummary(form) {
+        const fd = new FormData(form);
+        const code = String(fd.get('code') || '').trim().toUpperCase();
+        const scope = String(fd.get('voucher_scope') || 'item');
+        const visibility = String(fd.get('visibility') || 'public');
+        const type = String(fd.get('discount_type') || 'percent');
+        const val = Number(fd.get('discount_value') || 0);
+        const minSpend = Number(fd.get('min_spend') || 0);
+        const maxDcRaw = String(fd.get('max_discount') || '').trim();
+        const maxDc = maxDcRaw !== '' ? Number(maxDcRaw) : 0;
+        const access = String(fd.get('access_mode') || 'one_time');
+        const limit = Number(fd.get('usage_limit') || 0);
+        const perCust = fd.get('per_customer_once') ? 'Yes (1× per customer)' : 'No';
+        const expiresRaw = String(fd.get('expires_at') || '').trim();
+        const desc = String(fd.get('description') || '').trim();
+
+        let offerText = '';
+        if (type === 'free_shipping') {
+          offerText = 'Free Shipping (100% off shipping fee)';
+        } else if (type === 'fixed') {
+          offerText = '₱' + val.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) +
+            (scope === 'shipping' ? ' OFF Shipping' : ' OFF Items');
+        } else {
+          offerText = val + '% OFF' + (scope === 'shipping' ? ' Shipping' : ' Items') +
+            (maxDc > 0 ? ' (max ₱' + maxDc.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')' : '');
+        }
+
+        let accessText = 'Unlimited uses';
+        if (access === 'one_time') accessText = 'One-Time Access (1 use total)';
+        else if (access === 'limited') accessText = 'Limited (' + limit + ' total uses)';
+
+        const lines = [
+          'Code: ' + code,
+          'Category: ' + (scope === 'shipping' ? 'Shipping Fee Voucher' : 'Item Discount Voucher'),
+          'Availability: ' + (visibility === 'private' ? 'Private (Specific code only)' : 'Public (Shown in checkout dropdown)'),
+          'Offer: ' + offerText,
+          'Minimum Order: ' + (minSpend > 0 ? '₱' + minSpend.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'None'),
+          'Access Limit: ' + accessText,
+          'Limit 1× per Customer: ' + perCust,
+          'Expires: ' + (expiresRaw ? expiresRaw.replace('T', ' ') : 'Never'),
+        ];
+        if (desc) lines.push('Note: ' + desc);
+        return lines.join('\n');
+      }
+
+      // Summary confirmation popup when creating a new voucher
+      const createForm = document.getElementById('voucherCreateForm');
+      if (createForm) {
+        createForm.addEventListener('submit', async function (e) {
+          if (createForm.dataset.confirmed === 'true') return;
+          e.preventDefault();
+          if (!createForm.reportValidity()) return;
+          const ok = await window.ltConfirm({
+            title: 'Create This Voucher?',
+            message: 'Please double-check the voucher summary before creating:\n\n' + buildVoucherSummary(createForm),
+            confirmText: 'Yes, Create Voucher',
+          });
+          if (!ok) return;
+          createForm.dataset.confirmed = 'true';
+          createForm.submit();
+        });
+      }
+
+      // Inline Edit Voucher toggles, dynamic field syncing, and summary confirmation popups
+      document.querySelectorAll('[data-toggle-voucher-edit]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const id = btn.getAttribute('data-toggle-voucher-edit');
+          const row = document.getElementById('voucherEditRow-' + id);
+          if (!row) return;
+          const willShow = row.hidden;
+          document.querySelectorAll('.voucher-edit-row').forEach(function (r) { r.hidden = true; });
+          row.hidden = !willShow;
+          if (willShow) {
+            const codeEl = row.querySelector('[data-code-input]');
+            if (codeEl) codeEl.focus();
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-cancel-voucher-edit]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const id = btn.getAttribute('data-cancel-voucher-edit');
+          const row = document.getElementById('voucherEditRow-' + id);
+          if (row) row.hidden = true;
+        });
+      });
+
+      document.querySelectorAll('[data-voucher-edit-form]').forEach(function (form) {
+        const cIn = form.querySelector('[data-code-input]');
+        const scSel = form.querySelector('[data-scope-select]');
+        const tSel = form.querySelector('[data-type-select]');
+        const vGrp = form.querySelector('[data-val-group]');
+        const vLbl = form.querySelector('[data-val-label]');
+        const vIn = form.querySelector('[data-val-input]');
+        const mGrp = form.querySelector('[data-max-group]');
+        const aSel = form.querySelector('[data-access-select]');
+        const lGrp = form.querySelector('[data-limit-group]');
+        const lIn = form.querySelector('[data-limit-input]');
+
+        if (cIn) {
+          cIn.addEventListener('input', function () {
+            cIn.value = cIn.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 40);
+          });
+        }
+
+        function syncEditType() {
+          if (!tSel) return;
+          const t = tSel.value;
+          const isShip = scSel && scSel.value === 'shipping';
+          if (t === 'free_shipping') {
+            if (vGrp) vGrp.hidden = true;
+            if (vIn) { vIn.required = false; vIn.value = '0'; }
+            if (mGrp) mGrp.hidden = true;
+          } else if (t === 'fixed') {
+            if (vGrp) vGrp.hidden = false;
+            if (vLbl) vLbl.innerHTML = (isShip ? 'Shipping Discount (₱)' : 'Discount Amount (₱)') + ' <span class="req">*</span>';
+            if (vIn) { vIn.required = true; vIn.removeAttribute('max'); vIn.min = '1'; if (Number(vIn.value) <= 0) vIn.value = isShip ? '50' : '100'; }
+            if (mGrp) mGrp.hidden = true;
+          } else {
+            if (vGrp) vGrp.hidden = false;
+            if (vLbl) vLbl.innerHTML = (isShip ? 'Shipping Discount (%)' : 'Discount Value (%)') + ' <span class="req">*</span>';
+            if (vIn) { vIn.required = true; vIn.max = '100'; vIn.min = '1'; if (Number(vIn.value) <= 0 || Number(vIn.value) > 100) vIn.value = '10'; }
+            if (mGrp) mGrp.hidden = false;
+          }
+        }
+
+        function syncEditScope(resetDefault) {
+          if (!scSel || !tSel) return;
+          const sc = scSel.value;
+          Array.from(tSel.options).forEach(function (opt) {
+            const allowed = (opt.dataset.scopes || '').split(',');
+            const ok = allowed.indexOf(sc) !== -1;
+            opt.hidden = !ok;
+            opt.disabled = !ok;
+          });
+          if (resetDefault) {
+            if (sc === 'shipping') tSel.value = 'free_shipping';
+            else if (tSel.value === 'free_shipping') tSel.value = 'percent';
+          }
+          syncEditType();
+        }
+
+        function syncEditAccess() {
+          if (!aSel) return;
+          const isLim = aSel.value === 'limited';
+          if (lGrp) lGrp.hidden = !isLim;
+          if (lIn) lIn.required = isLim;
+        }
+
+        if (scSel) scSel.addEventListener('change', function () { syncEditScope(true); });
+        if (tSel) tSel.addEventListener('change', syncEditType);
+        if (aSel) aSel.addEventListener('change', syncEditAccess);
+        syncEditScope(false);
+        syncEditAccess();
+
+        form.addEventListener('submit', async function (e) {
+          if (form.dataset.confirmed === 'true') return;
+          e.preventDefault();
+          if (!form.reportValidity()) return;
+          const ok = await window.ltConfirm({
+            title: 'Save Voucher Changes?',
+            message: 'Are you sure you want to update this voucher with these details?\n\n' + buildVoucherSummary(form),
+            confirmText: 'Yes, Save Changes',
+          });
+          if (!ok) return;
+          form.dataset.confirmed = 'true';
+          form.submit();
+        });
+      });
+
+      // Summary confirmation popup when updating shipping fee settings
+      const shipForm = document.getElementById('shippingSettingsForm');
+      if (shipForm) {
+        shipForm.addEventListener('submit', async function (e) {
+          if (shipForm.dataset.confirmed === 'true') return;
+          e.preventDefault();
+          if (!shipForm.reportValidity()) return;
+          const fd = new FormData(shipForm);
+          const ph = Number(fd.get('shipping_fee_ph') || 0);
+          const intl = Number(fd.get('shipping_fee_intl') || 0);
+          const freeMin = Number(fd.get('free_shipping_min') || 0);
+          const fmt = function (n) { return '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+          const summary = [
+            'Philippines Shipping Fee: ' + fmt(ph),
+            'Other Countries Shipping Fee: ' + fmt(intl),
+            'Free Shipping Threshold: ' + (freeMin > 0 ? 'Orders ' + fmt(freeMin) + ' and up' : 'Disabled (always charge shipping)'),
+          ].join('\n');
+          const ok = await window.ltConfirm({
+            title: 'Save Shipping Fees?',
+            message: 'Are you sure you want to update the live storefront shipping rates?\n\n' + summary,
+            confirmText: 'Yes, Save Rates',
+          });
+          if (!ok) return;
+          shipForm.dataset.confirmed = 'true';
+          shipForm.submit();
+        });
+      }
+
+      // Summary confirmation popup when publishing a new product
+      const addProdForm = document.getElementById('addProductForm');
+      if (addProdForm) {
+        addProdForm.addEventListener('submit', async function (e) {
+          if (addProdForm.dataset.confirmed === 'true') return;
+          e.preventDefault();
+          if (!addProdForm.reportValidity()) return;
+          const fd = new FormData(addProdForm);
+          const pName = String(fd.get('name') || '').trim();
+          const pTag = String(fd.get('tag') || '').trim();
+          const pBadge = String(fd.get('badge') || '').trim();
+          const sizeLines = ['S', 'M', 'L', 'XL'].map(function (sz) {
+            const pr = Number(fd.get('size_price[' + sz + ']') || 0);
+            const st = Number(fd.get('size_stock[' + sz + ']') || 0);
+            return sz + ': ₱' + pr.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' (' + st + ' in stock)';
+          });
+          const summary = [
+            'Product: ' + pName,
+            'Eco-Fabric Tag: ' + pTag,
+            pBadge ? 'Badge: ' + pBadge : null,
+            'Sizes & Stock:',
+            '  ' + sizeLines.join('\n  '),
+          ].filter(Boolean).join('\n');
+
+          const ok = await window.ltConfirm({
+            title: 'Publish New Product?',
+            message: 'Are you sure you want to publish this item to the live storefront?\n\n' + summary,
+            confirmText: 'Yes, Publish Product',
+          });
+          if (!ok) return;
+          addProdForm.dataset.confirmed = 'true';
+          addProdForm.submit();
+        });
+      }
+
+      document.querySelectorAll('[data-copy-code]').forEach(function (btn) {
+        btn.addEventListener('click', async function () {
+          const code = btn.getAttribute('data-copy-code') || '';
+          if (!code) return;
+          try {
+            await navigator.clipboard.writeText(code);
+            const orig = btn.innerHTML;
+            btn.innerHTML = '<code>Copied!</code>';
+            setTimeout(function () { btn.innerHTML = orig; }, 1200);
+          } catch (e) {
+            /* clipboard unavailable */
+          }
+        });
+      });
+    })();
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js" defer></script>
   <script src="../assets/js/sienna-enhancements.js" defer></script>
 </body>

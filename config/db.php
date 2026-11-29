@@ -161,6 +161,71 @@ function ensure_portal_tables(PDO $pdo): void
         if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'status_note'")->fetch()) {
             $pdo->exec('ALTER TABLE orders ADD COLUMN status_note VARCHAR(255) NULL AFTER order_status');
         }
+        if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'voucher_code'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN voucher_code VARCHAR(40) NULL AFTER status_note');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'discount_amount'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0.00 AFTER voucher_code');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'shipping_voucher_code'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN shipping_voucher_code VARCHAR(40) NULL AFTER discount_amount');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'shipping_discount_amount'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN shipping_discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0.00 AFTER shipping_voucher_code');
+        }
+    }
+
+    // Vouchers / Discount Codes table
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS vouchers (
+            id                INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+            code              VARCHAR(40)   NOT NULL,
+            description       VARCHAR(180)  NULL,
+            voucher_scope     VARCHAR(20)   NOT NULL DEFAULT "item",
+            visibility        VARCHAR(20)   NOT NULL DEFAULT "public",
+            discount_type     VARCHAR(20)   NOT NULL DEFAULT "percent",
+            discount_value    DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+            min_spend         DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+            max_discount      DECIMAL(10,2) NULL,
+            usage_limit       INT UNSIGNED  NULL,
+            used_count        INT UNSIGNED  NOT NULL DEFAULT 0,
+            per_customer_once TINYINT(1)    NOT NULL DEFAULT 0,
+            expires_at        DATETIME      NULL,
+            is_active         TINYINT(1)    NOT NULL DEFAULT 1,
+            created_by        VARCHAR(150)  NULL,
+            created_at        TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_voucher_code (code)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+
+    // Upgrade existing vouchers table if created before scope/visibility columns existed
+    if (!$pdo->query("SHOW COLUMNS FROM vouchers LIKE 'voucher_scope'")->fetch()) {
+        $pdo->exec('ALTER TABLE vouchers ADD COLUMN voucher_scope VARCHAR(20) NOT NULL DEFAULT "item" AFTER description');
+        $pdo->exec('UPDATE vouchers SET voucher_scope = "shipping" WHERE discount_type = "free_shipping"');
+    }
+    if (!$pdo->query("SHOW COLUMNS FROM vouchers LIKE 'visibility'")->fetch()) {
+        $pdo->exec('ALTER TABLE vouchers ADD COLUMN visibility VARCHAR(20) NOT NULL DEFAULT "public" AFTER voucher_scope');
+    }
+
+    // Store settings table (shipping fees & thresholds editable from Manager Portal)
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS store_settings (
+            setting_key   VARCHAR(64)  NOT NULL,
+            setting_value VARCHAR(255) NOT NULL,
+            updated_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (setting_key)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+
+    $defaultSettings = [
+        'shipping_fee_ph'   => '40.00',
+        'shipping_fee_intl' => '120.00',
+        'free_shipping_min' => '2500.00',
+    ];
+    $insSet = $pdo->prepare('INSERT IGNORE INTO store_settings (setting_key, setting_value) VALUES (:k, :v)');
+    foreach ($defaultSettings as $k => $v) {
+        $insSet->execute([':k' => $k, ':v' => $v]);
     }
 
     // Sync Main Manager account from .env so it is always approved and active
@@ -338,4 +403,228 @@ function normalize_product_variants(?string $variantsJson, float $fallbackPrice)
     }
 
     return $out;
+}
+
+/**
+ * Formats a short, human-readable offer label for a voucher row.
+ */
+function format_voucher_label(array $voucher): string
+{
+    $scope = (string)($voucher['voucher_scope'] ?? '');
+    $type  = (string)($voucher['discount_type'] ?? 'percent');
+    $val   = (float)($voucher['discount_value'] ?? 0);
+
+    if ($scope === '') {
+        $scope = ($type === 'free_shipping') ? 'shipping' : 'item';
+    }
+
+    if ($type === 'free_shipping') {
+        return 'Free Shipping';
+    }
+
+    $suffix = ($scope === 'shipping') ? ' OFF Shipping' : ' OFF';
+
+    if ($type === 'fixed') {
+        $formatted = (fmod($val, 1.0) === 0.0) ? number_format($val, 0) : number_format($val, 2);
+        return '₱' . $formatted . $suffix;
+    }
+
+    $pct = (fmod($val, 1.0) === 0.0) ? number_format($val, 0) : rtrim(rtrim(number_format($val, 2, '.', ''), '0'), '.');
+    $label = $pct . '%' . $suffix;
+    if (isset($voucher['max_discount']) && $voucher['max_discount'] !== null && (float)$voucher['max_discount'] > 0) {
+        $cap = (float)$voucher['max_discount'];
+        $capStr = (fmod($cap, 1.0) === 0.0) ? number_format($cap, 0) : number_format($cap, 2);
+        $label .= ' (max ₱' . $capStr . ')';
+    }
+    return $label;
+}
+
+/**
+ * Validates a voucher code and computes the exact discount amount.
+ * Pass $lockedVoucher when already fetched with SELECT ... FOR UPDATE inside a transaction.
+ * Pass $expectedScope ('item' or 'shipping') to enforce the voucher slot.
+ *
+ * Returns:
+ *   ['valid' => true,  'voucher' => array, 'scope' => string, 'discount_amount' => float, 'label' => string, 'remaining_uses' => ?int]
+ *   ['valid' => false, 'message' => string]
+ */
+function evaluate_voucher(
+    PDO $pdo,
+    string $rawCode,
+    float $subtotal,
+    float $shipping,
+    string $customerEmail = '',
+    string $customerMobile = '',
+    ?array $lockedVoucher = null,
+    ?string $expectedScope = null
+): array {
+    $code = strtoupper(trim($rawCode));
+    if ($code === '' || !preg_match('/^[A-Z0-9_-]{3,40}$/', $code)) {
+        return ['valid' => false, 'message' => 'Please enter a valid voucher code (letters, numbers, - or _).'];
+    }
+
+    $voucher = $lockedVoucher;
+    if ($voucher === null) {
+        $stmt = $pdo->prepare('SELECT * FROM vouchers WHERE code = :code LIMIT 1');
+        $stmt->execute([':code' => $code]);
+        $fetched = $stmt->fetch();
+        $voucher = is_array($fetched) ? $fetched : null;
+    }
+
+    if (!$voucher) {
+        return ['valid' => false, 'message' => 'Voucher code "' . $code . '" was not found.'];
+    }
+
+    $type  = (string)($voucher['discount_type'] ?? 'percent');
+    $scope = (string)($voucher['voucher_scope'] ?? '');
+    if ($scope !== 'item' && $scope !== 'shipping') {
+        $scope = ($type === 'free_shipping') ? 'shipping' : 'item';
+    }
+
+    if ($expectedScope !== null && $scope !== $expectedScope) {
+        if ($scope === 'shipping') {
+            return ['valid' => false, 'message' => '"' . $code . '" is a Shipping Voucher — please apply it in the Shipping Voucher section.'];
+        }
+        return ['valid' => false, 'message' => '"' . $code . '" is an Item Discount Voucher — please apply it in the Item Voucher section.'];
+    }
+
+    if ((int)($voucher['is_active'] ?? 0) !== 1) {
+        return ['valid' => false, 'message' => 'This voucher code is currently inactive.'];
+    }
+
+    $expiresAt = $voucher['expires_at'] ?? null;
+    if (is_string($expiresAt) && $expiresAt !== '') {
+        $expTs = strtotime($expiresAt);
+        if ($expTs !== false && $expTs < time()) {
+            return ['valid' => false, 'message' => 'This voucher code has expired.'];
+        }
+    }
+
+    $usageLimit = ($voucher['usage_limit'] !== null && $voucher['usage_limit'] !== '')
+        ? (int)$voucher['usage_limit']
+        : null;
+    $usedCount = (int)($voucher['used_count'] ?? 0);
+
+    if ($usageLimit !== null && $usedCount >= $usageLimit) {
+        return ['valid' => false, 'message' => 'This voucher code has already reached its redemption limit.'];
+    }
+
+    $minSpend = (float)($voucher['min_spend'] ?? 0);
+    if ($minSpend > 0 && $subtotal < $minSpend) {
+        return [
+            'valid'   => false,
+            'message' => 'Minimum order of ₱' . number_format($minSpend, 2) . ' is required to use "' . $code . '".',
+        ];
+    }
+
+    $perCustomerOnce = (int)($voucher['per_customer_once'] ?? 0) === 1;
+    if ($perCustomerOnce) {
+        $cleanEmail  = strtolower(trim($customerEmail));
+        $cleanMobile = preg_replace('/[\s-]/', '', trim($customerMobile)) ?? '';
+
+        if ($cleanEmail !== '' || $cleanMobile !== '') {
+            $conds  = [];
+            $params = [':code1' => $code, ':code2' => $code];
+            if ($cleanEmail !== '') {
+                $conds[] = 'LOWER(customer_email) = :email';
+                $params[':email'] = $cleanEmail;
+            }
+            if ($cleanMobile !== '') {
+                $conds[] = 'mobile_number = :mobile';
+                $params[':mobile'] = $cleanMobile;
+            }
+            $chk = $pdo->prepare(
+                'SELECT id FROM orders
+                 WHERE (voucher_code = :code1 OR shipping_voucher_code = :code2)
+                   AND COALESCE(order_status, "") <> "rejected"
+                   AND (' . implode(' OR ', $conds) . ')
+                 LIMIT 1'
+            );
+            $chk->execute($params);
+            if ($chk->fetch()) {
+                return [
+                    'valid'   => false,
+                    'message' => 'You have already redeemed voucher "' . $code . '" on a previous order.',
+                ];
+            }
+        }
+    }
+
+    $val   = max(0.0, (float)($voucher['discount_value'] ?? 0));
+    $maxDc = ($voucher['max_discount'] !== null && $voucher['max_discount'] !== '')
+        ? max(0.0, (float)$voucher['max_discount'])
+        : null;
+
+    $discountAmount = 0.0;
+    if ($scope === 'shipping') {
+        if ($shipping <= 0) {
+            return [
+                'valid'   => false,
+                'message' => 'Your order already qualifies for free shipping!',
+            ];
+        }
+        if ($type === 'free_shipping') {
+            $discountAmount = round($shipping, 2);
+        } elseif ($type === 'fixed') {
+            $discountAmount = round(min($shipping, $val), 2);
+        } else {
+            $pct = min(100.0, $val);
+            $discountAmount = round($shipping * ($pct / 100.0), 2);
+            if ($maxDc !== null && $maxDc > 0) {
+                $discountAmount = min($discountAmount, $maxDc);
+            }
+            $discountAmount = round(min($shipping, $discountAmount), 2);
+        }
+    } else {
+        if ($type === 'fixed') {
+            $discountAmount = round(min($subtotal, $val), 2);
+        } else {
+            $pct = min(100.0, $val);
+            $discountAmount = round($subtotal * ($pct / 100.0), 2);
+            if ($maxDc !== null && $maxDc > 0) {
+                $discountAmount = min($discountAmount, $maxDc);
+            }
+            $discountAmount = round(min($subtotal, $discountAmount), 2);
+        }
+    }
+
+    $remainingUses = ($usageLimit !== null) ? max(0, $usageLimit - $usedCount) : null;
+
+    return [
+        'valid'           => true,
+        'voucher'         => $voucher,
+        'scope'           => $scope,
+        'discount_amount' => $discountAmount,
+        'label'           => format_voucher_label($voucher),
+        'remaining_uses'  => $remainingUses,
+    ];
+}
+
+/**
+ * Returns live shipping fee configuration from store_settings with safe defaults.
+ */
+function get_shipping_settings(PDO $pdo): array
+{
+    $defaults = [
+        'shipping_fee_ph'   => 40.0,
+        'shipping_fee_intl' => 120.0,
+        'free_shipping_min' => 2500.0,
+    ];
+
+    try {
+        $rows = $pdo->query(
+            "SELECT setting_key, setting_value FROM store_settings
+             WHERE setting_key IN ('shipping_fee_ph', 'shipping_fee_intl', 'free_shipping_min')"
+        )->fetchAll();
+        foreach ($rows as $row) {
+            $k = (string)($row['setting_key'] ?? '');
+            if (array_key_exists($k, $defaults) && is_numeric($row['setting_value'] ?? null)) {
+                $defaults[$k] = max(0.0, round((float)$row['setting_value'], 2));
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[Leafs & Thread] Shipping settings fallback used: ' . $e->getMessage());
+    }
+
+    return $defaults;
 }

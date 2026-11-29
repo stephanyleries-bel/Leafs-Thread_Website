@@ -859,8 +859,69 @@
             <aside class="order-summary" aria-label="Order summary">
               <h3>Order Summary</h3>
               <ul class="summary-items" id="summaryItems"></ul>
+
+              <details class="voucher-accordion" id="voucherAccordion">
+                <summary class="voucher-accordion-toggle">
+                  <span class="voucher-accordion-title">
+                    <span>Use a Voucher / Code</span>
+                    <span class="voucher-accordion-badge" id="voucherAccordionBadge">Optional</span>
+                  </span>
+                  <span class="voucher-accordion-chevron" aria-hidden="true"></span>
+                </summary>
+
+                <div class="voucher-stack">
+                  <!-- Item Discount Voucher -->
+                  <div class="voucher-box" id="voucherBox">
+                    <label for="itemVoucherSelect" class="voucher-label">Item Discount Voucher</label>
+                    <select id="itemVoucherSelect" class="voucher-select" aria-label="Choose an item discount voucher">
+                      <option value="">Select available item voucher…</option>
+                    </select>
+                    <div class="voucher-input-row" id="voucherInputRow">
+                      <input type="text" id="voucherInput" name="voucherCode" placeholder="Enter item code" maxlength="40" autocomplete="off">
+                      <button type="button" class="btn btn-outline btn-sm" id="applyVoucherBtn">Apply</button>
+                    </div>
+                    <div class="voucher-applied-pill" id="appliedVoucherBar" hidden>
+                      <div class="voucher-applied-info">
+                        <strong id="appliedVoucherCode"></strong>
+                        <span id="appliedVoucherLabel"></span>
+                      </div>
+                      <button type="button" class="voucher-remove-btn" id="removeVoucherBtn" aria-label="Remove item voucher">&times;</button>
+                    </div>
+                    <small class="voucher-feedback" id="voucherFeedback" role="status" aria-live="polite"></small>
+                  </div>
+
+                  <!-- Shipping Fee Voucher -->
+                  <div class="voucher-box" id="shippingVoucherBox">
+                    <label for="shippingVoucherSelect" class="voucher-label">Shipping Fee Voucher</label>
+                    <select id="shippingVoucherSelect" class="voucher-select" aria-label="Choose a shipping voucher">
+                      <option value="">Select available shipping voucher…</option>
+                    </select>
+                    <div class="voucher-input-row" id="shippingVoucherInputRow">
+                      <input type="text" id="shippingVoucherInput" name="shippingVoucherCode" placeholder="Enter shipping code" maxlength="40" autocomplete="off">
+                      <button type="button" class="btn btn-outline btn-sm" id="applyShippingVoucherBtn">Apply</button>
+                    </div>
+                    <div class="voucher-applied-pill" id="appliedShippingVoucherBar" hidden>
+                      <div class="voucher-applied-info">
+                        <strong id="appliedShippingVoucherCode"></strong>
+                        <span id="appliedShippingVoucherLabel"></span>
+                      </div>
+                      <button type="button" class="voucher-remove-btn" id="removeShippingVoucherBtn" aria-label="Remove shipping voucher">&times;</button>
+                    </div>
+                    <small class="voucher-feedback" id="shippingVoucherFeedback" role="status" aria-live="polite"></small>
+                  </div>
+                </div>
+              </details>
+
               <div class="summary-row"><span>Subtotal</span><span id="summarySubtotal">₱0.00</span></div>
               <div class="summary-row"><span>Shipping</span><span id="summaryShipping">₱0.00</span></div>
+              <div class="summary-row summary-discount" id="summaryDiscountRow" hidden>
+                <span>Item Discount <small id="summaryDiscountCode"></small></span>
+                <span id="summaryDiscount">−₱0.00</span>
+              </div>
+              <div class="summary-row summary-discount" id="summaryShippingDiscountRow" hidden>
+                <span>Shipping Discount <small id="summaryShippingDiscountCode"></small></span>
+                <span id="summaryShippingDiscount">−₱0.00</span>
+              </div>
               <div class="summary-row summary-total"><span>Total</span><span id="summaryTotal">₱0.00</span></div>
               <button type="submit" class="btn btn-primary btn-block" id="placeOrderButton">Place Order</button>
               <p class="summary-note">
@@ -906,6 +967,14 @@
             <ul class="summary-items" id="confirmItems"></ul>
             <div class="summary-row"><span>Subtotal</span><span id="confirmSubtotal"></span></div>
             <div class="summary-row"><span>Shipping</span><span id="confirmShipping"></span></div>
+            <div class="summary-row summary-discount" id="confirmDiscountRow" hidden>
+              <span>Item Discount <small id="confirmDiscountCode"></small></span>
+              <span id="confirmDiscount"></span>
+            </div>
+            <div class="summary-row summary-discount" id="confirmShippingDiscountRow" hidden>
+              <span>Shipping Discount <small id="confirmShippingDiscountCode"></small></span>
+              <span id="confirmShippingDiscount"></span>
+            </div>
             <div class="summary-row summary-total"><span>Total</span><span id="confirmTotal"></span></div>
           </div>
         </div>
@@ -980,6 +1049,14 @@
             <ul class="summary-items" id="trackItemsOut"></ul>
             <div class="summary-row"><span>Subtotal</span><span id="trackSubtotalOut"></span></div>
             <div class="summary-row"><span>Shipping</span><span id="trackShippingOut"></span></div>
+            <div class="summary-row summary-discount" id="trackDiscountRow" hidden>
+              <span>Item Discount <small id="trackDiscountCode"></small></span>
+              <span id="trackDiscount"></span>
+            </div>
+            <div class="summary-row summary-discount" id="trackShippingDiscountRow" hidden>
+              <span>Shipping Discount <small id="trackShippingDiscountCode"></small></span>
+              <span id="trackShippingDiscount"></span>
+            </div>
             <div class="summary-row summary-total"><span>Total</span><span id="trackTotalOut"></span></div>
           </div>
         </div>

@@ -21,10 +21,26 @@ if (is_file($qrPath)) {
     $qrUrl = 'assets/gcash-qr.png';
 }
 
+$shippingSettings = [
+    'shipping_fee_ph'   => 40.0,
+    'shipping_fee_intl' => 120.0,
+    'free_shipping_min' => 2500.0,
+];
+try {
+    $pdo = get_db(false);
+    ensure_portal_tables($pdo);
+    $shippingSettings = get_shipping_settings($pdo);
+} catch (Throwable $e) {
+    /* keep default shipping fees if DB is temporarily offline */
+}
+
 echo json_encode([
     'success'            => true,
     'gcash_account_name' => env('GCASH_ACCOUNT_NAME', 'Leafs & Thread Apparel'),
     'gcash_number'       => env('GCASH_NUMBER', '09XX-XXX-XXXX'),
     'gcash_qr_url'       => $qrUrl,
+    'shipping_fee_ph'    => $shippingSettings['shipping_fee_ph'],
+    'shipping_fee_intl'  => $shippingSettings['shipping_fee_intl'],
+    'free_shipping_min'  => $shippingSettings['free_shipping_min'],
 ], JSON_UNESCAPED_UNICODE);
 

@@ -85,19 +85,24 @@ try {
     error_log('[Leafs & Thread] Product catalogue fallback used: ' . $e->getMessage());
 }
 $VALID_SIZES       = ['S', 'M', 'L', 'XL'];
-$SHIPPING_FEE      = 120;
-$FREE_SHIPPING_MIN = 2500;
+$shipSettings      = get_shipping_settings($pdo);
+$SHIPPING_FEE_PH   = (float)$shipSettings['shipping_fee_ph'];
+$SHIPPING_FEE_INTL = (float)$shipSettings['shipping_fee_intl'];
+$FREE_SHIPPING_MIN = (float)$shipSettings['free_shipping_min'];
 
 /* ---------- Extract fields ---------- */
-$customerName    = clean_text($data['customer_name'] ?? '', 150);
-$customerEmail   = strtolower(clean_text($data['customer_email'] ?? '', 190));
-$mobileNumber    = clean_text($data['mobile_number'] ?? '', 20);
-$deliveryAddress = clean_text($data['delivery_address'] ?? '', 1000);
+$customerName        = clean_text($data['customer_name'] ?? '', 150);
+$customerEmail       = strtolower(clean_text($data['customer_email'] ?? '', 190));
+$mobileNumber        = clean_text($data['mobile_number'] ?? '', 20);
+$deliveryCountry     = clean_text($data['delivery_country'] ?? '', 80);
+$deliveryAddress     = clean_text($data['delivery_address'] ?? '', 1000);
 $orderNotes      = clean_text($data['order_notes'] ?? '', 1000);
-$paymentMethod   = clean_text($data['payment_method'] ?? '', 20);
-$gcashReference  = preg_replace('/\s+/', '', clean_text($data['gcash_reference'] ?? '', 30)) ?? '';
-$items           = $data['items_json'] ?? null;
-$clientTotal     = $data['total_amount'] ?? null;
+$paymentMethod       = clean_text($data['payment_method'] ?? '', 20);
+$gcashReference      = preg_replace('/\s+/', '', clean_text($data['gcash_reference'] ?? '', 30)) ?? '';
+$voucherCode         = strtoupper(clean_text($data['voucher_code'] ?? '', 40));
+$shippingVoucherCode = strtoupper(clean_text($data['shipping_voucher_code'] ?? '', 40));
+$items               = $data['items_json'] ?? null;
+$clientTotal         = $data['total_amount'] ?? null;
 
 // items_json may arrive as an array or as a JSON string
 if (is_string($items)) {
@@ -142,7 +147,7 @@ if ($paymentMethod === 'GCash' || $paymentMethod === 'Online Payment') {
     $gcashReference = '';
 }
 
-if ($clientTotal === null || $clientTotal === '' || !is_numeric($clientTotal) || (float)$clientTotal <= 0) {
+if ($clientTotal === null || $clientTotal === '' || !is_numeric($clientTotal) || (float)$clientTotal < 0) {
     $errors['total_amount'] = 'Total amount is required.';
 }
 
@@ -191,10 +196,45 @@ if (!is_array($items) || count($items) === 0) {
     }
 }
 
-$shipping    = ($subtotal >= $FREE_SHIPPING_MIN) ? 0 : $SHIPPING_FEE;
-$serverTotal = $subtotal + $shipping;
+$isPhilippines = ($deliveryCountry !== '')
+    ? (strcasecmp($deliveryCountry, 'Philippines') === 0)
+    : (preg_match('/,\s*Philippines\s*$/i', $deliveryAddress) === 1 || stripos($deliveryAddress, 'Philippines') !== false);
+$baseShipping  = $isPhilippines ? $SHIPPING_FEE_PH : $SHIPPING_FEE_INTL;
+$shipping      = ($FREE_SHIPPING_MIN > 0 && $subtotal >= $FREE_SHIPPING_MIN) ? 0.0 : $baseShipping;
+$discountAmount         = 0.0;
+$appliedVoucher         = null;
+$voucherLabel           = '';
+$shippingDiscountAmount = 0.0;
+$appliedShippingVoucher = null;
+$shippingVoucherLabel   = '';
 
-if (!isset($errors['total_amount']) && !isset($errors['items_json'])
+if ($voucherCode !== '' && !isset($errors['items_json'])) {
+    $voucherEval = evaluate_voucher($pdo, $voucherCode, (float)$subtotal, (float)$shipping, $customerEmail, $mobileDigits, null, 'item');
+    if (!$voucherEval['valid']) {
+        $errors['voucher_code'] = (string)$voucherEval['message'];
+    } else {
+        $appliedVoucher = $voucherEval['voucher'];
+        $discountAmount = (float)$voucherEval['discount_amount'];
+        $voucherLabel   = (string)$voucherEval['label'];
+        $voucherCode    = (string)$appliedVoucher['code'];
+    }
+}
+
+if ($shippingVoucherCode !== '' && !isset($errors['items_json'])) {
+    $shipEval = evaluate_voucher($pdo, $shippingVoucherCode, (float)$subtotal, (float)$shipping, $customerEmail, $mobileDigits, null, 'shipping');
+    if (!$shipEval['valid']) {
+        $errors['shipping_voucher_code'] = (string)$shipEval['message'];
+    } else {
+        $appliedShippingVoucher = $shipEval['voucher'];
+        $shippingDiscountAmount = (float)$shipEval['discount_amount'];
+        $shippingVoucherLabel   = (string)$shipEval['label'];
+        $shippingVoucherCode    = (string)$appliedShippingVoucher['code'];
+    }
+}
+
+$serverTotal = max(0.0, round($subtotal + $shipping - $discountAmount - $shippingDiscountAmount, 2));
+
+if (!isset($errors['total_amount']) && !isset($errors['items_json']) && !isset($errors['voucher_code']) && !isset($errors['shipping_voucher_code'])
     && abs((float)$clientTotal - $serverTotal) > 0.01) {
     $errors['total_amount'] = 'Order total does not match current prices. Please refresh and try again.';
 }
@@ -202,38 +242,82 @@ if (!isset($errors['total_amount']) && !isset($errors['items_json'])
 if (!empty($errors)) {
     respond(422, [
         'success' => false,
-        'message' => $errors['items_json'] ?? 'Please correct the highlighted fields.',
+        'message' => $errors['voucher_code'] ?? $errors['shipping_voucher_code'] ?? $errors['items_json'] ?? 'Please correct the highlighted fields.',
         'errors'  => $errors,
     ]);
 }
 
-/* ---------- Insert order & deduct per-size stock atomically ---------- */
+/* ---------- Insert order, redeem vouchers & deduct per-size stock atomically ---------- */
 $pdo = get_db();
 
 $itemsJson = json_encode([
-    'items'    => $cleanItems,
-    'subtotal' => $subtotal,
-    'shipping' => $shipping,
+    'items'                    => $cleanItems,
+    'subtotal'                 => $subtotal,
+    'shipping'                 => $shipping,
+    'voucher_code'             => $appliedVoucher ? $voucherCode : null,
+    'voucher_label'            => $appliedVoucher ? $voucherLabel : null,
+    'discount_amount'          => $discountAmount,
+    'shipping_voucher_code'    => $appliedShippingVoucher ? $shippingVoucherCode : null,
+    'shipping_voucher_label'   => $appliedShippingVoucher ? $shippingVoucherLabel : null,
+    'shipping_discount_amount' => $shippingDiscountAmount,
 ], JSON_UNESCAPED_UNICODE);
 
 $initialStatus = ($paymentMethod === 'COD') ? 'confirmed' : 'pending_verification';
 
 $sql = 'INSERT INTO orders
           (tracking_id, customer_name, customer_email, mobile_number, delivery_address, order_notes,
-           items_json, total_amount, payment_method, gcash_reference, order_status)
+           items_json, total_amount, payment_method, gcash_reference, order_status,
+           voucher_code, discount_amount, shipping_voucher_code, shipping_discount_amount)
         VALUES
           (:tracking_id, :customer_name, :customer_email, :mobile_number, :delivery_address, :order_notes,
-           :items_json, :total_amount, :payment_method, :gcash_reference, :order_status)';
+           :items_json, :total_amount, :payment_method, :gcash_reference, :order_status,
+           :voucher_code, :discount_amount, :shipping_voucher_code, :shipping_discount_amount)';
 
 $stmt       = $pdo->prepare($sql);
 $lockProd   = $pdo->prepare('SELECT id, name, price, variants_json FROM products WHERE sku = :sku FOR UPDATE');
 $updateProd = $pdo->prepare('UPDATE products SET variants_json = :variants WHERE id = :id');
+$lockVouch  = $pdo->prepare('SELECT * FROM vouchers WHERE code = :code FOR UPDATE');
+$incVouch   = $pdo->prepare('UPDATE vouchers SET used_count = used_count + 1 WHERE id = :id');
 
 $trackingId  = '';
 $maxAttempts = 10;
 
 try {
     $pdo->beginTransaction();
+
+    // Lock and re-verify both vouchers atomically so one-time / limited vouchers cannot be double-redeemed
+    $vouchersToRedeem = [];
+    if ($appliedVoucher !== null) {
+        $vouchersToRedeem[] = ['code' => $voucherCode, 'scope' => 'item', 'field' => 'voucher_code'];
+    }
+    if ($appliedShippingVoucher !== null) {
+        $vouchersToRedeem[] = ['code' => $shippingVoucherCode, 'scope' => 'shipping', 'field' => 'shipping_voucher_code'];
+    }
+    usort($vouchersToRedeem, static fn($a, $b) => strcmp($a['code'], $b['code']));
+
+    foreach ($vouchersToRedeem as $vr) {
+        $lockVouch->execute([':code' => $vr['code']]);
+        $lockedVoucher = $lockVouch->fetch();
+        $reEval = evaluate_voucher(
+            $pdo,
+            $vr['code'],
+            (float)$subtotal,
+            (float)$shipping,
+            $customerEmail,
+            $mobileDigits,
+            is_array($lockedVoucher) ? $lockedVoucher : null,
+            $vr['scope']
+        );
+        if (!$reEval['valid']) {
+            $pdo->rollBack();
+            respond(422, [
+                'success' => false,
+                'message' => (string)$reEval['message'],
+                'errors'  => [$vr['field'] => (string)$reEval['message']],
+            ]);
+        }
+        $incVouch->execute([':id' => (int)$lockedVoucher['id']]);
+    }
 
     // Group deductions by SKU
     $deductBySku = [];
@@ -275,21 +359,25 @@ try {
 
         try {
             $stmt->execute([
-                ':tracking_id'      => $trackingId,
-                ':customer_name'    => $customerName,
-                ':customer_email'   => $customerEmail,
-                ':mobile_number'    => $mobileDigits,
-                ':delivery_address' => $deliveryAddress,
-                ':order_notes'      => $orderNotes !== '' ? $orderNotes : null,
-                ':items_json'       => $itemsJson,
-                ':total_amount'     => number_format($serverTotal, 2, '.', ''),
-                ':payment_method'   => $paymentMethod,
-                ':gcash_reference'  => $gcashReference !== '' ? $gcashReference : null,
-                ':order_status'     => $initialStatus,
+                ':tracking_id'              => $trackingId,
+                ':customer_name'            => $customerName,
+                ':customer_email'           => $customerEmail,
+                ':mobile_number'            => $mobileDigits,
+                ':delivery_address'         => $deliveryAddress,
+                ':order_notes'              => $orderNotes !== '' ? $orderNotes : null,
+                ':items_json'               => $itemsJson,
+                ':total_amount'             => number_format($serverTotal, 2, '.', ''),
+                ':payment_method'           => $paymentMethod,
+                ':gcash_reference'          => $gcashReference !== '' ? $gcashReference : null,
+                ':order_status'             => $initialStatus,
+                ':voucher_code'             => $appliedVoucher ? $voucherCode : null,
+                ':discount_amount'          => number_format($discountAmount, 2, '.', ''),
+                ':shipping_voucher_code'    => $appliedShippingVoucher ? $shippingVoucherCode : null,
+                ':shipping_discount_amount' => number_format($shippingDiscountAmount, 2, '.', ''),
             ]);
             break; // success
         } catch (PDOException $e) {
-            if ($e->getCode() === '23000' && $attempt < $maxAttempts) {
+            if ((string)$e->getCode() === '23000' && $attempt < $maxAttempts) {
                 continue;
             }
             throw $e;
@@ -309,12 +397,18 @@ try {
 }
 
 respond(201, [
-    'success'      => true,
-    'tracking_id'  => $trackingId,
-    'order_status' => $initialStatus,
-    'subtotal'     => $subtotal,
-    'shipping'     => $shipping,
-    'total_amount' => $serverTotal,
-    'created_at'   => date('c'),
+    'success'                  => true,
+    'tracking_id'              => $trackingId,
+    'order_status'             => $initialStatus,
+    'subtotal'                 => $subtotal,
+    'shipping'                 => $shipping,
+    'voucher_code'             => $appliedVoucher ? $voucherCode : null,
+    'voucher_label'            => $appliedVoucher ? $voucherLabel : null,
+    'discount_amount'          => $discountAmount,
+    'shipping_voucher_code'    => $appliedShippingVoucher ? $shippingVoucherCode : null,
+    'shipping_voucher_label'   => $appliedShippingVoucher ? $shippingVoucherLabel : null,
+    'shipping_discount_amount' => $shippingDiscountAmount,
+    'total_amount'             => $serverTotal,
+    'created_at'               => date('c'),
 ]);
 

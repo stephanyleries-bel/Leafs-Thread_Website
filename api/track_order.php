@@ -55,7 +55,8 @@ try {
     $stmt = $pdo->prepare(
         'SELECT tracking_id, customer_name, customer_email, mobile_number, delivery_address,
                 items_json, total_amount, payment_method, gcash_reference,
-                order_status, status_note, created_at
+                order_status, status_note, voucher_code, discount_amount,
+                shipping_voucher_code, shipping_discount_amount, created_at
          FROM orders
          WHERE tracking_id = :tracking_id
          LIMIT 1'
@@ -70,10 +71,20 @@ try {
         ]);
     }
 
-    $decoded = json_decode((string)$order['items_json'], true);
-    $items   = is_array($decoded['items'] ?? null) ? $decoded['items'] : [];
+    $decoded  = json_decode((string)$order['items_json'], true);
+    $items    = is_array($decoded['items'] ?? null) ? $decoded['items'] : [];
     $subtotal = isset($decoded['subtotal']) ? (float)$decoded['subtotal'] : (float)$order['total_amount'];
     $shipping = isset($decoded['shipping']) ? (float)$decoded['shipping'] : 0.0;
+    $voucherCode = (string)($order['voucher_code'] ?? ($decoded['voucher_code'] ?? ''));
+    $voucherLabel = (string)($decoded['voucher_label'] ?? '');
+    $discountAmount = isset($order['discount_amount']) && (float)$order['discount_amount'] > 0
+        ? (float)$order['discount_amount']
+        : (isset($decoded['discount_amount']) ? (float)$decoded['discount_amount'] : 0.0);
+    $shippingVoucherCode = (string)($order['shipping_voucher_code'] ?? ($decoded['shipping_voucher_code'] ?? ''));
+    $shippingVoucherLabel = (string)($decoded['shipping_voucher_label'] ?? '');
+    $shippingDiscountAmount = isset($order['shipping_discount_amount']) && (float)$order['shipping_discount_amount'] > 0
+        ? (float)$order['shipping_discount_amount']
+        : (isset($decoded['shipping_discount_amount']) ? (float)$decoded['shipping_discount_amount'] : 0.0);
 
     $status = (string)($order['order_status'] ?? '');
     if ($status === '') {
@@ -83,20 +94,26 @@ try {
     track_respond(200, [
         'success' => true,
         'order'   => [
-            'tracking_id'     => (string)$order['tracking_id'],
-            'order_status'    => $status,
-            'status_note'     => (string)($order['status_note'] ?? ''),
-            'customer_name'   => (string)$order['customer_name'],
-            'customer_email'  => mask_email((string)($order['customer_email'] ?? '')),
-            'mobile_number'   => mask_mobile((string)$order['mobile_number']),
-            'delivery_address'=> (string)$order['delivery_address'],
-            'payment_method'  => (string)$order['payment_method'],
-            'payment_ref'     => (string)($order['gcash_reference'] ?? ''),
-            'items'           => $items,
-            'subtotal'        => $subtotal,
-            'shipping'        => $shipping,
-            'total_amount'    => (float)$order['total_amount'],
-            'created_at'      => (string)$order['created_at'],
+            'tracking_id'              => (string)$order['tracking_id'],
+            'order_status'             => $status,
+            'status_note'              => (string)($order['status_note'] ?? ''),
+            'customer_name'            => (string)$order['customer_name'],
+            'customer_email'           => mask_email((string)($order['customer_email'] ?? '')),
+            'mobile_number'            => mask_mobile((string)$order['mobile_number']),
+            'delivery_address'         => (string)$order['delivery_address'],
+            'payment_method'           => (string)$order['payment_method'],
+            'payment_ref'              => (string)($order['gcash_reference'] ?? ''),
+            'items'                    => $items,
+            'subtotal'                 => $subtotal,
+            'shipping'                 => $shipping,
+            'voucher_code'             => $voucherCode !== '' ? $voucherCode : null,
+            'voucher_label'            => $voucherLabel !== '' ? $voucherLabel : null,
+            'discount_amount'          => $discountAmount,
+            'shipping_voucher_code'    => $shippingVoucherCode !== '' ? $shippingVoucherCode : null,
+            'shipping_voucher_label'   => $shippingVoucherLabel !== '' ? $shippingVoucherLabel : null,
+            'shipping_discount_amount' => $shippingDiscountAmount,
+            'total_amount'             => (float)$order['total_amount'],
+            'created_at'               => (string)$order['created_at'],
         ],
     ]);
 } catch (Throwable $e) {
