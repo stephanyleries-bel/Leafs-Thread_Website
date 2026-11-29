@@ -15,9 +15,9 @@
   --border-soft: rgba(75, 83, 32, 0.18);
   --error: #A33A2A;
 
-  --font-heading: "Cormorant Garamond", Georgia, serif;
-  --font-ui: "Roboto", Arial, sans-serif;
-  --font-body: "DM Sans", system-ui, sans-serif;
+  --font-heading: "Playfair Display", Georgia, serif;
+  --font-ui: "Inter", system-ui, -apple-system, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, sans-serif;
 
   --radius-sm: 8px;
   --radius-md: 16px;
@@ -50,8 +50,9 @@ html {
 body {
   font-family: var(--font-body);
   font-weight: 400;
-  font-size: 1rem;
+  font-size: 0.975rem;
   line-height: 1.65;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   color: var(--text-dark);
   background-color: var(--bg-canvas);
   -webkit-font-smoothing: antialiased;
@@ -102,7 +103,8 @@ button {
 h1, h2, h3 {
   font-family: var(--font-heading);
   font-weight: 600;
-  line-height: 1.1;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
   color: var(--primary-green);
 }
 
@@ -123,9 +125,9 @@ h1 em, h2 em, h3 em {
 
 .eyebrow {
   font-family: var(--font-ui);
-  font-weight: 500;
-  font-size: 0.75rem;
-  letter-spacing: 0.18em;
+  font-weight: 600;
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--primary-green);
   margin-bottom: 0.9rem;
@@ -138,9 +140,9 @@ h1 em, h2 em, h3 em {
   justify-content: center;
   gap: 0.6rem;
   font-family: var(--font-ui);
-  font-weight: 700;
-  font-size: 0.85rem;
-  letter-spacing: 0.08em;
+  font-weight: 600;
+  font-size: 0.82rem;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
   padding: 1rem 1.9rem;
   border-radius: var(--radius-pill);
@@ -246,7 +248,8 @@ h1 em, h2 em, h3 em {
 .brand-text {
   font-family: var(--font-heading);
   font-weight: 600;
-  font-size: 1.55rem;
+  font-size: 1.38rem;
+  letter-spacing: -0.01em;
   color: var(--primary-green);
   white-space: nowrap;
 }
@@ -399,9 +402,9 @@ h1 em, h2 em, h3 em {
 }
 
 .hero-title {
-  font-size: clamp(2.6rem, 6vw, 4.6rem);
+  font-size: clamp(2.25rem, 5vw, 3.85rem);
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   margin-bottom: 1.1rem;
 }
 
@@ -412,7 +415,7 @@ h1 em, h2 em, h3 em {
 .hero-subtitle {
   font-family: var(--font-heading);
   font-style: italic;
-  font-size: clamp(1.25rem, 2.4vw, 1.6rem);
+  font-size: clamp(1.15rem, 2.1vw, 1.42rem);
   color: var(--text-dark);
   margin-bottom: 1rem;
 }
@@ -593,7 +596,8 @@ h1 em, h2 em, h3 em {
 }
 
 .section-title {
-  font-size: clamp(2.2rem, 4.5vw, 3.3rem);
+  font-size: clamp(1.9rem, 3.8vw, 2.85rem);
+  letter-spacing: -0.015em;
   margin-bottom: 0.9rem;
 }
 
@@ -841,9 +845,9 @@ h1 em, h2 em, h3 em {
   flex-direction: column;
   font-family: var(--font-heading);
   font-weight: 600;
-  font-size: clamp(2.4rem, 5.5vw, 4.2rem);
-  line-height: 1;
-  letter-spacing: 0.02em;
+  font-size: clamp(2.1rem, 4.6vw, 3.55rem);
+  line-height: 1.06;
+  letter-spacing: -0.01em;
 }
 
 .voice-words em {
@@ -862,8 +866,8 @@ h1 em, h2 em, h3 em {
 .voice-statement p {
   font-family: var(--font-heading);
   font-style: italic;
-  font-size: clamp(1.35rem, 2.5vw, 1.85rem);
-  line-height: 1.35;
+  font-size: clamp(1.2rem, 2.2vw, 1.6rem);
+  line-height: 1.4;
   margin-bottom: 1rem;
 }
 
@@ -893,13 +897,14 @@ h1 em, h2 em, h3 em {
 .pillar-number {
   font-family: var(--font-heading);
   font-style: italic;
-  font-size: 2.4rem;
+  font-variant-numeric: lining-nums;
+  font-size: 2.1rem;
   color: var(--accent-ochre);
   line-height: 1;
 }
 
 .pillar h3 {
-  font-size: 1.5rem;
+  font-size: 1.32rem;
   margin: 0.6rem 0 0.5rem;
 }
 
@@ -1048,8 +1053,8 @@ h1 em, h2 em, h3 em {
 .channel-handle {
   font-family: var(--font-heading);
   font-weight: 600;
-  font-size: 1.38rem;
-  line-height: 1.2;
+  font-size: 1.22rem;
+  line-height: 1.25;
   color: var(--text-dark);
   word-break: break-word;
 }
@@ -1185,8 +1190,8 @@ h1 em, h2 em, h3 em {
 .team-name {
   font-family: var(--font-heading);
   font-weight: 600;
-  font-size: 1.32rem;
-  line-height: 1.15;
+  font-size: 1.18rem;
+  line-height: 1.2;
   color: var(--text-dark);
   margin-bottom: 0.35rem;
 }
@@ -1461,8 +1466,8 @@ h1 em, h2 em, h3 em {
 .cart-name {
   font-family: var(--font-heading);
   font-weight: 600;
-  font-size: 1.15rem;
-  line-height: 1.2;
+  font-size: 1.05rem;
+  line-height: 1.25;
   color: var(--primary-green);
 }
 
@@ -2559,7 +2564,8 @@ h1 em, h2 em, h3 em {
 }
 
 .portal-title {
-  font-size: clamp(2.2rem, 4.5vw, 3.4rem);
+  font-size: clamp(1.95rem, 3.8vw, 2.9rem);
+  letter-spacing: -0.015em;
   margin: 0.5rem 0 1rem;
 }
 
@@ -2869,9 +2875,10 @@ h1 em, h2 em, h3 em {
 
 .stat-value {
   font-family: var(--font-heading);
-  font-size: 2.2rem;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-size: 1.95rem;
   color: var(--primary-green);
-  line-height: 1.1;
+  line-height: 1.15;
 }
 
 .stat-card small {
@@ -3320,11 +3327,11 @@ h1 em, h2 em, h3 em {
 
 .lt-confirm-title {
   font-family: var(--font-heading);
-  font-size: 1.75rem;
+  font-size: 1.55rem;
   font-weight: 600;
   color: var(--primary-green);
   margin-bottom: 0.5rem;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
 .lt-confirm-msg {
@@ -4151,7 +4158,8 @@ html.lt-asw-super-focus [tabindex]:focus {
   display: inline-block;
   font-family: var(--font-heading);
   font-style: italic;
-  font-size: 2.1rem;
+  font-variant-numeric: lining-nums;
+  font-size: 1.85rem;
   line-height: 1;
   color: var(--accent-ochre);
   margin-bottom: 0.5rem;
@@ -4252,8 +4260,8 @@ html.lt-asw-super-focus [tabindex]:focus {
   cursor: pointer;
   font-family: var(--font-heading);
   font-weight: 600;
-  font-size: 1.32rem;
-  line-height: 1.3;
+  font-size: 1.18rem;
+  line-height: 1.35;
   color: var(--primary-green);
   transition: background-color 0.2s var(--ease);
 }

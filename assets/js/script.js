@@ -534,7 +534,7 @@
       '<rect width="' + N + '" height="' + N + '" fill="#FFFFFF"/>' +
       '<g fill="#0B1F3A">' + rects + "</g>" +
       '<rect x="' + (mid - 2.5) + '" y="' + (mid - 2.5) + '" width="5" height="5" rx="1.2" fill="#0A5CD6"/>' +
-      '<text x="' + (mid + 0.02) + '" y="' + (mid + 1.35) + '" text-anchor="middle" font-family="Roboto, Arial, sans-serif" font-weight="700" font-size="3.8" fill="#FFFFFF">G</text>' +
+      '<text x="' + (mid + 0.02) + '" y="' + (mid + 1.35) + '" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-weight="700" font-size="3.8" fill="#FFFFFF">G</text>' +
       "</svg>";
   }
 
@@ -1134,10 +1134,10 @@
       "<title>Official Receipt " + escapeHTML(order.id) + " — Leafs &amp; Thread</title>" +
       "<style>" +
       "*{box-sizing:border-box;margin:0;padding:0}" +
-      "body{font-family:'Segoe UI',Arial,sans-serif;background:#F4F1EA;color:#1E1E1E;padding:32px 16px;line-height:1.5}" +
+      "body{font-family:'Inter','Segoe UI',Arial,sans-serif;background:#F4F1EA;color:#1E1E1E;padding:32px 16px;line-height:1.5}" +
       ".sheet{max-width:700px;margin:0 auto;background:#FFFFFF;border:1px solid #DFD7C8;border-radius:14px;overflow:hidden;box-shadow:0 12px 30px rgba(30,30,30,.08)}" +
       ".top{background:#4B5320;color:#F4F1EA;padding:28px 32px;display:flex;justify-content:space-between;align-items:flex-start;gap:16px}" +
-      ".brand h1{font-family:Georgia,serif;font-size:28px;font-weight:600;letter-spacing:.01em}" +
+      ".brand h1{font-family:'Playfair Display',Georgia,serif;font-size:26px;font-weight:600;letter-spacing:-.01em}" +
       ".brand p{font-size:12px;opacity:.85;margin-top:4px}" +
       ".badge{background:rgba(244,241,234,.15);border:1px solid rgba(244,241,234,.35);padding:8px 14px;border-radius:8px;text-align:right}" +
       ".badge small{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.1em;opacity:.85}" +
