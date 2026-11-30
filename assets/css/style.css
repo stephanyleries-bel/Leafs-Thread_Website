@@ -2837,6 +2837,220 @@ h1 em, h2 em, h3 em {
   border-radius: var(--radius-pill);
 }
 
+/* Managerial Account Dropdown */
+.admin-account-menu {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.admin-account-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  max-width: 100%;
+  padding: 0.36rem 0.75rem 0.36rem 0.42rem;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--border-soft);
+  background: var(--surface-linen);
+  color: var(--text-dark);
+  font-family: var(--font-ui);
+  font-size: 0.86rem;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 0.2s var(--ease), border-color 0.2s var(--ease),
+              box-shadow 0.2s var(--ease);
+}
+
+.admin-account-trigger:hover,
+.admin-account-trigger:focus-visible,
+.admin-account-menu.is-open .admin-account-trigger {
+  background: #FFFFFF;
+  border-color: var(--primary-green);
+  box-shadow: var(--shadow-sm);
+}
+
+.admin-account-trigger:focus-visible {
+  outline: 2px solid var(--primary-green);
+  outline-offset: 2px;
+}
+
+.admin-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: rgba(75, 83, 32, 0.14);
+  color: var(--primary-green);
+}
+
+.admin-avatar-main {
+  background: var(--primary-green);
+  color: var(--bg-canvas);
+}
+
+.admin-account-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.admin-account-name {
+  font-weight: 600;
+  color: var(--text-dark);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.admin-account-meta .role-badge {
+  margin-left: 0;
+  flex-shrink: 0;
+}
+
+.admin-account-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: transform 0.22s var(--ease), color 0.2s var(--ease);
+}
+
+.admin-account-menu.is-open .admin-account-chevron {
+  transform: rotate(180deg);
+  color: var(--primary-green);
+}
+
+.admin-account-dropdown {
+  position: absolute;
+  top: calc(100% + 0.55rem);
+  right: 0;
+  z-index: 1200;
+  min-width: 248px;
+  max-width: min(300px, calc(100vw - 1.5rem));
+  background: #FFFFFF;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: 0.45rem;
+  animation: adminDropdownIn 0.16s var(--ease);
+}
+
+.admin-account-dropdown[hidden] {
+  display: none;
+}
+
+@keyframes adminDropdownIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.admin-account-summary {
+  padding: 0.6rem 0.7rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.admin-account-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.admin-account-summary-head strong {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-dark);
+}
+
+.admin-account-summary-head .role-badge {
+  margin-left: 0;
+}
+
+.admin-account-email {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.admin-account-divider {
+  height: 1px;
+  background: var(--border-soft);
+  margin: 0.35rem 0.3rem;
+}
+
+.admin-account-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  min-height: 42px;
+  padding: 0.55rem 0.7rem;
+  border-radius: calc(var(--radius-sm) + 2px);
+  font-family: var(--font-ui);
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--text-dark);
+  text-decoration: none;
+  transition: background-color 0.18s var(--ease), color 0.18s var(--ease);
+}
+
+.admin-account-item:hover,
+.admin-account-item:focus-visible {
+  background: var(--surface-linen);
+  color: var(--primary-green);
+}
+
+.admin-account-icon {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: color 0.18s var(--ease);
+}
+
+.admin-account-item:hover .admin-account-icon,
+.admin-account-item:focus-visible .admin-account-icon {
+  color: var(--primary-green);
+}
+
+.admin-account-item-danger {
+  color: var(--error);
+}
+
+.admin-account-item-danger .admin-account-icon {
+  color: var(--error);
+}
+
+.admin-account-item-danger:hover,
+.admin-account-item-danger:focus-visible {
+  background: rgba(163, 58, 42, 0.09);
+  color: var(--error);
+}
+
+.admin-account-item-danger:hover .admin-account-icon,
+.admin-account-item-danger:focus-visible .admin-account-icon {
+  color: var(--error);
+}
+
 .btn-sm {
   padding: 0.55rem 1.05rem;
   font-size: 0.82rem;
@@ -4606,21 +4820,43 @@ label {
     flex-wrap: nowrap;
     gap: 0.4rem;
     margin-left: auto;
+    min-width: 0;
   }
 
-  .admin-nav-actions .btn,
-  .admin-nav-actions .btn-primary {
-    width: auto;
-    flex: 0 0 auto;
-    padding: 0.5rem 0.85rem;
+  .admin-account-trigger {
+    padding: 0.3rem 0.55rem 0.3rem 0.34rem;
+    gap: 0.45rem;
+    min-height: 40px;
+  }
+
+  .admin-avatar {
+    width: 28px;
+    height: 28px;
     font-size: 0.68rem;
-    letter-spacing: 0.05em;
-    border-width: 1.5px;
-    min-height: 38px;
   }
 
-  .admin-nav-actions .label-extra {
-    display: none;
+  .admin-account-meta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.08rem;
+    text-align: left;
+  }
+
+  .admin-account-name {
+    font-size: 0.78rem;
+    line-height: 1.15;
+    max-width: 112px;
+  }
+
+  .admin-account-meta .role-badge {
+    padding: 0.08rem 0.42rem;
+    font-size: 0.6rem;
+    line-height: 1.25;
+  }
+
+  .admin-account-chevron {
+    width: 14px;
+    height: 14px;
   }
 
   /* Dashboard header & panels breathe better on phones */
@@ -4685,10 +4921,20 @@ label {
     font-size: 0.94rem;
   }
 
-  .admin-nav-actions .btn,
-  .admin-nav-actions .btn-primary {
-    padding: 0.45rem 0.65rem;
+  .admin-account-trigger {
+    padding: 0.26rem 0.45rem 0.26rem 0.3rem;
+    gap: 0.35rem;
+  }
+
+  .admin-avatar {
+    width: 26px;
+    height: 26px;
     font-size: 0.64rem;
+  }
+
+  .admin-account-name {
+    max-width: 84px;
+    font-size: 0.74rem;
   }
 
   .btn-cart {
@@ -4832,6 +5078,9 @@ label {
   border-radius: var(--radius-sm);
   background: #FAF7F0;
   overflow: hidden;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .voucher-accordion-toggle {
@@ -4896,6 +5145,8 @@ label {
   flex-direction: column;
   gap: 0.65rem;
   padding: 0 0.75rem 0.75rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .voucher-box {
@@ -4903,6 +5154,9 @@ label {
   background: #FFFFFF;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-sm);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .shipping-settings-grid {
@@ -4935,7 +5189,10 @@ label {
 }
 
 .voucher-select {
+  display: block;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   margin-bottom: 0.5rem;
   padding: 0.52rem 0.7rem;
   border: 1px solid var(--border-soft);
@@ -4944,6 +5201,9 @@ label {
   font-family: var(--font-ui);
   font-size: 0.84rem;
   color: var(--text-dark);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -4957,6 +5217,187 @@ label {
   background: #F4F1EA;
   color: var(--text-muted);
   cursor: not-allowed;
+}
+
+/* Custom Responsive Voucher Picker (wraps cleanly on small phones without clipping) */
+.voucher-select-native {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  pointer-events: none !important;
+}
+
+.voucher-picker {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin-bottom: 0.5rem;
+}
+
+.voucher-picker-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 40px;
+  padding: 0.52rem 0.75rem;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: #FFFFFF;
+  color: var(--text-dark);
+  font-family: var(--font-ui);
+  font-size: 0.84rem;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), background-color 0.2s var(--ease);
+}
+
+.voucher-picker-trigger:hover:not(:disabled),
+.voucher-picker.is-open .voucher-picker-trigger {
+  border-color: var(--primary-green);
+}
+
+.voucher-picker.is-open .voucher-picker-trigger {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  box-shadow: 0 0 0 3px rgba(75, 83, 32, 0.12);
+}
+
+.voucher-picker-trigger:disabled {
+  background: #F4F1EA;
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.voucher-picker-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.voucher-picker-chevron {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--primary-green);
+  transition: transform 0.2s var(--ease);
+}
+
+.voucher-picker.is-open .voucher-picker-chevron {
+  transform: rotate(180deg);
+}
+
+.voucher-picker-menu {
+  width: 100%;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--primary-green);
+  border-top: none;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background: #FFFFFF;
+  box-shadow: var(--shadow-sm);
+}
+
+.voucher-picker-menu[hidden] {
+  display: none;
+}
+
+.voucher-picker-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.45rem;
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: none;
+  border-bottom: 1px solid var(--border-soft);
+  background: transparent;
+  color: var(--text-dark);
+  font-family: var(--font-ui);
+  font-size: 0.82rem;
+  line-height: 1.38;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: break-word;
+  cursor: pointer;
+  transition: background-color 0.16s var(--ease);
+}
+
+.voucher-picker-option:last-child {
+  border-bottom: none;
+}
+
+.voucher-picker-option:hover:not(:disabled) {
+  background: var(--surface-linen);
+}
+
+.voucher-picker-option.is-selected {
+  background: rgba(75, 83, 32, 0.12);
+}
+
+.voucher-picker-option:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.voucher-opt-code {
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--primary-green);
+  white-space: nowrap;
+}
+
+.voucher-opt-detail {
+  color: var(--text-dark);
+  min-width: 0;
+  flex: 1 1 140px;
+}
+
+html.lt-dark-mode .voucher-picker-trigger {
+  background: #151912;
+  border-color: var(--border-soft);
+  color: var(--text-dark);
+}
+
+html.lt-dark-mode .voucher-picker-trigger:disabled {
+  background: #1B2017;
+  color: var(--text-muted);
+}
+
+html.lt-dark-mode .voucher-picker-menu {
+  background: #181C14;
+  border-color: var(--primary-green);
+}
+
+html.lt-dark-mode .voucher-picker-option {
+  color: var(--text-dark);
+  border-bottom-color: var(--border-soft);
+}
+
+html.lt-dark-mode .voucher-picker-option:hover:not(:disabled) {
+  background: #262C20;
+}
+
+html.lt-dark-mode .voucher-picker-option.is-selected {
+  background: rgba(169, 186, 110, 0.16);
+}
+
+html.lt-dark-mode .voucher-opt-detail {
+  color: var(--text-dark);
 }
 
 .voucher-label {
@@ -4974,21 +5415,30 @@ label {
   display: flex;
   gap: 0.45rem;
   align-items: stretch;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .voucher-input-row input {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
-  padding: 0.55rem 0.75rem;
+  width: 0;
+  padding: 0.55rem 0.7rem;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-sm);
   background: #FFFFFF;
   font-family: var(--font-ui);
-  font-size: 0.88rem;
+  font-size: 0.84rem;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-dark);
+}
+
+.order-summary {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .voucher-input-row input:focus {
@@ -5178,17 +5628,27 @@ label {
 /* Well-proportioned voucher table columns on laptop/desktop */
 .voucher-table {
   width: 100%;
+  min-width: 720px;
   table-layout: fixed;
 }
 
+.voucher-table th,
+.voucher-table td {
+  padding: 0.95rem 1.1rem;
+}
+
+.voucher-table th {
+  white-space: nowrap;
+}
+
 .voucher-table th:nth-child(1),
-.voucher-table td:nth-child(1) { width: 24%; }
+.voucher-table td:nth-child(1) { width: 22%; }
 .voucher-table th:nth-child(2),
-.voucher-table td:nth-child(2) { width: 28%; }
+.voucher-table td:nth-child(2) { width: 25%; }
 .voucher-table th:nth-child(3),
-.voucher-table td:nth-child(3) { width: 20%; }
+.voucher-table td:nth-child(3) { width: 21%; }
 .voucher-table th:nth-child(4),
-.voucher-table td:nth-child(4) { width: 12%; }
+.voucher-table td:nth-child(4) { width: 16%; }
 .voucher-table th:nth-child(5),
 .voucher-table td:nth-child(5) { width: 16%; }
 
@@ -5256,7 +5716,13 @@ label {
 
 @media (max-width: 960px) {
   .voucher-table {
+    min-width: 0;
     table-layout: auto;
+  }
+
+  .voucher-table th,
+  .voucher-table td {
+    padding: 0;
   }
 
   .voucher-table th,
@@ -5326,4 +5792,916 @@ label {
   padding-bottom: 0.65rem;
   margin-bottom: 0.35rem;
   border-bottom: 1px solid var(--border-soft);
+}
+
+/* =========================================================
+   Sienna Menu UI Upgrades: Language Dropdown + Dark Mode Card
+   ========================================================= */
+body .asw-menu .lt-asw-lang-card {
+  padding: 0.9rem 1rem 1rem !important;
+}
+
+.lt-asw-lang-header {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.6rem;
+}
+
+.lt-asw-lang-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--surface-linen);
+  color: var(--primary-green);
+  flex-shrink: 0;
+}
+
+.lt-asw-lang-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.lt-asw-lang-title,
+.lt-asw-appearance-title {
+  margin: 0 !important;
+  font-size: 0.72rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.1em !important;
+  text-transform: uppercase !important;
+  color: var(--primary-green) !important;
+}
+
+.lt-asw-select-wrap {
+  position: relative;
+  width: 100%;
+}
+
+body .asw-menu .lt-asw-select-wrap select.asw-select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  width: 100% !important;
+  min-height: 44px !important;
+  padding: 0.62rem 2.5rem 0.62rem 0.95rem !important;
+  margin: 0 !important;
+  border-radius: 12px !important;
+  border: 1.5px solid var(--border-soft) !important;
+  background-color: #FAF7F0 !important;
+  background-image: none !important;
+  color: var(--text-dark) !important;
+  font-family: var(--font-ui) !important;
+  font-size: 0.88rem !important;
+  font-weight: 500 !important;
+  line-height: 1.3 !important;
+  cursor: pointer !important;
+  transition: border-color 0.2s var(--ease), background-color 0.2s var(--ease), box-shadow 0.2s var(--ease) !important;
+}
+
+body .asw-menu .lt-asw-select-wrap select.asw-select:hover {
+  border-color: var(--primary-green) !important;
+  background-color: #FFFFFF !important;
+}
+
+body .asw-menu .lt-asw-select-wrap select.asw-select:focus {
+  outline: none !important;
+  border-color: var(--primary-green) !important;
+  background-color: #FFFFFF !important;
+  box-shadow: 0 0 0 3px rgba(75, 83, 32, 0.14) !important;
+}
+
+.lt-asw-select-chevron {
+  position: absolute;
+  right: 0.85rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary-green);
+  pointer-events: none;
+}
+
+.lt-asw-select-chevron svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Appearance / Dark Mode Card inside Sienna Menu */
+body .asw-menu .lt-asw-appearance-card {
+  padding: 0.9rem 1rem 1rem !important;
+  margin-bottom: 12px !important;
+}
+
+.lt-asw-appearance-title {
+  margin-bottom: 0.65rem !important;
+}
+
+.lt-asw-dark-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.78rem;
+  width: 100%;
+  padding: 0.72rem 0.82rem;
+  border-radius: 14px;
+  border: 1.5px solid var(--border-soft);
+  background: #FAF7F0;
+  color: var(--text-dark);
+  text-align: left;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition: border-color 0.22s var(--ease), background-color 0.22s var(--ease),
+              box-shadow 0.22s var(--ease), transform 0.18s var(--ease);
+}
+
+.lt-asw-dark-btn:hover {
+  border-color: var(--primary-green);
+  background: #FFFFFF;
+  box-shadow: 0 6px 16px rgba(75, 83, 32, 0.12);
+}
+
+.lt-asw-dark-btn.is-active {
+  border-color: var(--primary-green);
+  background: rgba(75, 83, 32, 0.09);
+}
+
+.lt-asw-dark-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, var(--surface-linen) 0%, var(--bg-canvas) 100%);
+  color: var(--primary-green);
+}
+
+.lt-asw-dark-icon svg {
+  width: 19px;
+  height: 19px;
+}
+
+.lt-asw-dark-icon .lt-icon-sun {
+  display: none;
+}
+
+.lt-asw-dark-btn.is-active .lt-asw-dark-icon .lt-icon-moon {
+  display: none;
+}
+
+.lt-asw-dark-btn.is-active .lt-asw-dark-icon .lt-icon-sun {
+  display: block;
+}
+
+.lt-asw-dark-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.lt-asw-dark-label {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-dark);
+  line-height: 1.25;
+}
+
+.lt-asw-dark-desc {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.lt-asw-dark-toggle {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--surface-linen);
+  border: 1px solid var(--border-soft);
+  flex-shrink: 0;
+  transition: background-color 0.22s var(--ease), border-color 0.22s var(--ease);
+}
+
+.lt-asw-dark-toggle::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  transition: transform 0.22s var(--ease), background-color 0.22s var(--ease);
+}
+
+.lt-asw-dark-btn.is-active .lt-asw-dark-toggle {
+  background: var(--primary-green);
+  border-color: var(--primary-green);
+}
+
+.lt-asw-dark-btn.is-active .lt-asw-dark-toggle::after {
+  transform: translateX(18px);
+}
+
+/* =========================================================
+   Warm Botanical Dark Mode (System-Wide Aesthetic Theme)
+   ========================================================= */
+html.lt-dark-mode {
+  --bg-canvas: #141712;       /* Deep Forest Charcoal */
+  --surface-linen: #23281E;   /* Dark Moss Linen */
+  --primary-green: #A9BA6E;   /* Soft Botanical Sage */
+  --green-hover: #BFD086;     /* Lit Sage Hover */
+  --accent-ochre: #DFB07D;    /* Warm Amber Ochre */
+  --text-dark: #F2EFE7;       /* Warm Parchment */
+  --text-muted: #B6B5A7;      /* Soft Warm Stone */
+  --border-soft: rgba(234, 222, 201, 0.14);
+  --error: #F08A7B;
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.46);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.62);
+}
+
+html.lt-dark-mode body {
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(ellipse 68% 48% at 12% 0%, rgba(169, 186, 110, 0.07) 0%, transparent 62%),
+    radial-gradient(ellipse 58% 44% at 92% 100%, rgba(223, 176, 125, 0.05) 0%, transparent 60%),
+    repeating-linear-gradient(
+      135deg,
+      rgba(242, 239, 231, 0.014) 0px,
+      rgba(242, 239, 231, 0.014) 1px,
+      transparent 1px,
+      transparent 22px
+    );
+  background-attachment: fixed;
+  color: var(--text-dark);
+}
+
+/* Primary Buttons, Active Pills & Moss Badges stay rich botanical green with warm ivory text */
+html.lt-dark-mode .btn-primary,
+html.lt-dark-mode .btn-cart,
+html.lt-dark-mode .btn-add,
+html.lt-dark-mode .btn-approve,
+html.lt-dark-mode .size-option input:checked + span,
+html.lt-dark-mode .guide-pill-active,
+html.lt-dark-mode .reel-pill.active,
+html.lt-dark-mode .view-toggle-btn:hover,
+html.lt-dark-mode .form-group input.form-file::file-selector-button,
+html.lt-dark-mode .form-group input.form-file::-webkit-file-upload-button {
+  background-color: #5C692B;
+  border-color: #5C692B;
+  color: #F6F4EC;
+}
+
+html.lt-dark-mode .btn-primary:hover,
+html.lt-dark-mode .btn-cart:hover,
+html.lt-dark-mode .btn-add:hover,
+html.lt-dark-mode .btn-approve:hover,
+html.lt-dark-mode .guide-pill-active:hover,
+html.lt-dark-mode .form-group input.form-file:hover::file-selector-button {
+  background-color: #6E7D34;
+  border-color: #6E7D34;
+  color: #FFFFFF;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42);
+}
+
+html.lt-dark-mode .btn-add.added {
+  background-color: #DFB07D;
+  border-color: #DFB07D;
+  color: #141712;
+}
+
+/* Deep Botanical Moss Banners (Brand Voice & Care Reminder) */
+html.lt-dark-mode .voice-banner {
+  background: linear-gradient(135deg, #273018 0%, #1B2211 100%);
+  border: 1px solid rgba(169, 186, 110, 0.24);
+  color: #F2EFE7;
+  box-shadow: var(--shadow-md);
+}
+
+html.lt-dark-mode .voice-banner .eyebrow,
+html.lt-dark-mode .voice-eyebrow {
+  color: #C7D49A;
+}
+
+html.lt-dark-mode .voice-banner em,
+html.lt-dark-mode .voice-banner cite {
+  color: #E5BA87;
+}
+
+html.lt-dark-mode .care-reminder {
+  background: linear-gradient(135deg, #252E17 0%, #1C2312 100%);
+  border: 1px solid rgba(169, 186, 110, 0.22);
+  color: #F2EFE7;
+}
+
+html.lt-dark-mode .badge-icon,
+html.lt-dark-mode .contact-icon,
+html.lt-dark-mode .role-badge-icon {
+  background-color: #36411B;
+  color: #D7E3A8;
+}
+
+html.lt-dark-mode .view-toggle-btn {
+  background: rgba(24, 28, 20, 0.92);
+  border-color: var(--border-soft);
+  color: var(--primary-green);
+}
+
+html.lt-dark-mode .faq-item[open] .faq-chevron {
+  background-color: #5C692B;
+}
+
+html.lt-dark-mode .faq-item[open] .faq-chevron::before {
+  background-color: #F6F4EC;
+}
+
+html.lt-dark-mode .lt-sr-bar,
+html.lt-dark-mode .lt-img-tooltip {
+  background: #273018;
+  border: 1px solid rgba(169, 186, 110, 0.35);
+  color: #F2EFE7;
+}
+
+html.lt-dark-mode .btn-outline {
+  border-color: var(--primary-green);
+  color: var(--primary-green);
+  background-color: transparent;
+}
+
+html.lt-dark-mode .btn-outline:hover {
+  background-color: #5C692B;
+  border-color: #5C692B;
+  color: #F6F4EC;
+}
+
+html.lt-dark-mode .role-badge-main,
+html.lt-dark-mode .admin-avatar-main {
+  background: #5C692B;
+  color: #F6F4EC;
+}
+
+html.lt-dark-mode .role-badge,
+html.lt-dark-mode .admin-avatar {
+  background: rgba(169, 186, 110, 0.16);
+  color: var(--primary-green);
+}
+
+/* Navbar & Portal Header */
+html.lt-dark-mode .navbar,
+html.lt-dark-mode .portal-topbar {
+  background-color: rgba(20, 23, 18, 0.9);
+  border-bottom-color: var(--border-soft);
+}
+
+html.lt-dark-mode .nav-link-portal,
+html.lt-dark-mode .portal-back-link {
+  background: var(--surface-linen);
+  border-color: var(--border-soft);
+  color: var(--primary-green);
+}
+
+html.lt-dark-mode .nav-link-portal:hover,
+html.lt-dark-mode .portal-back-link:hover {
+  background: #5C692B;
+  border-color: #5C692B;
+  color: #F6F4EC;
+}
+
+@media (max-width: 900px) {
+  html.lt-dark-mode .nav-links {
+    background: #1B1F17;
+    border-bottom: 1px solid var(--border-soft);
+  }
+}
+
+/* Elevated Dark Cards & Panels across Storefront, Portal, Auth & Admin */
+html.lt-dark-mode .hero-card,
+html.lt-dark-mode .showcase-card,
+html.lt-dark-mode .product-card,
+html.lt-dark-mode .film-card,
+html.lt-dark-mode .pillar-card,
+html.lt-dark-mode .about-card,
+html.lt-dark-mode .team-block,
+html.lt-dark-mode .team-card,
+html.lt-dark-mode .care-card,
+html.lt-dark-mode .contact-card,
+html.lt-dark-mode .help-card,
+html.lt-dark-mode .faq-item,
+html.lt-dark-mode .role-card,
+html.lt-dark-mode .auth-card,
+html.lt-dark-mode .stat-card,
+html.lt-dark-mode .admin-panel,
+html.lt-dark-mode .cart-drawer,
+html.lt-dark-mode .modal-card,
+html.lt-dark-mode .lt-confirm-card,
+html.lt-dark-mode .admin-account-dropdown,
+html.lt-dark-mode .track-order-card,
+html.lt-dark-mode .checkout-summary,
+html.lt-dark-mode .order-summary,
+html.lt-dark-mode .payment-box,
+html.lt-dark-mode .payment-option,
+html.lt-dark-mode .cod-note,
+html.lt-dark-mode .gcash-box,
+html.lt-dark-mode .order-detail-box {
+  background: #1C2018;
+  border-color: var(--border-soft);
+  color: var(--text-dark);
+}
+
+html.lt-dark-mode .voucher-accordion {
+  background: #181C14;
+  border-color: var(--border-soft);
+}
+
+html.lt-dark-mode .voucher-accordion-badge {
+  background: rgba(169, 186, 110, 0.16);
+  color: var(--primary-green);
+}
+
+html.lt-dark-mode .voucher-accordion-badge.is-applied {
+  background: #5C692B;
+  color: #F6F4EC;
+}
+
+html.lt-dark-mode .voucher-box {
+  background: #22271D;
+  border-color: var(--border-soft);
+}
+
+html.lt-dark-mode .voucher-select:disabled {
+  background: #1B2017;
+  color: var(--text-muted);
+  border-color: var(--border-soft);
+}
+
+html.lt-dark-mode .modal-close {
+  background-color: rgba(35, 40, 30, 0.94);
+  border-color: rgba(234, 222, 201, 0.22);
+  color: #F2EFE7;
+  box-shadow: var(--shadow-md);
+}
+
+html.lt-dark-mode .modal-close:hover {
+  background-color: #5C692B;
+  border-color: #5C692B;
+  color: #FFFFFF;
+}
+
+html.lt-dark-mode .stat-card-highlight {
+  background: linear-gradient(180deg, #21261C 0%, #272D21 100%);
+  border-color: rgba(223, 176, 125, 0.42);
+}
+
+html.lt-dark-mode .admin-account-trigger {
+  background: #23281E;
+  border-color: var(--border-soft);
+  color: var(--text-dark);
+}
+
+html.lt-dark-mode .admin-account-trigger:hover,
+html.lt-dark-mode .admin-account-trigger:focus-visible,
+html.lt-dark-mode .admin-account-menu.is-open .admin-account-trigger {
+  background: #2A3024;
+  border-color: var(--primary-green);
+}
+
+html.lt-dark-mode .admin-account-item:hover,
+html.lt-dark-mode .admin-account-item:focus-visible {
+  background: #2A3024;
+  color: var(--primary-green);
+}
+
+html.lt-dark-mode .admin-account-item-danger:hover,
+html.lt-dark-mode .admin-account-item-danger:focus-visible {
+  background: rgba(240, 138, 123, 0.14);
+  color: var(--error);
+}
+
+/* Forms, Inputs, Selects, File Uploads & Textareas */
+html.lt-dark-mode input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+html.lt-dark-mode input[type="file"],
+html.lt-dark-mode .form-group input.form-file,
+html.lt-dark-mode .form-file,
+html.lt-dark-mode select,
+html.lt-dark-mode textarea,
+html.lt-dark-mode .form-select,
+html.lt-dark-mode .voucher-select,
+html.lt-dark-mode .voucher-input-row input {
+  background-color: #151912;
+  border-color: var(--border-soft);
+  color: var(--text-dark);
+}
+
+html.lt-dark-mode .form-group input.form-file,
+html.lt-dark-mode .form-file {
+  color: var(--text-muted);
+}
+
+html.lt-dark-mode input::placeholder,
+html.lt-dark-mode textarea::placeholder {
+  color: #858679;
+}
+
+html.lt-dark-mode input:focus,
+html.lt-dark-mode select:focus,
+html.lt-dark-mode textarea:focus,
+html.lt-dark-mode .voucher-select:focus {
+  border-color: var(--primary-green);
+  box-shadow: 0 0 0 3px rgba(169, 186, 110, 0.18);
+}
+
+html.lt-dark-mode .voucher-select:disabled {
+  background: #1A1E17;
+  color: var(--text-muted);
+}
+
+/* Storefront Product & Size Pills */
+html.lt-dark-mode .product-media,
+html.lt-dark-mode .mini-badge,
+html.lt-dark-mode .size-pill,
+html.lt-dark-mode .reel-pill,
+html.lt-dark-mode .guide-pill,
+html.lt-dark-mode .auth-tab,
+html.lt-dark-mode .voucher-code-pill,
+html.lt-dark-mode .voucher-edit-cell,
+html.lt-dark-mode .btn-edit-link {
+  background: #23281E;
+  border-color: var(--border-soft);
+  color: var(--text-dark);
+}
+
+html.lt-dark-mode .size-pill.active,
+html.lt-dark-mode .reel-pill.active,
+html.lt-dark-mode .guide-pill.active,
+html.lt-dark-mode .auth-tab.active {
+  background: #5C692B;
+  border-color: #5C692B;
+  color: #F6F4EC;
+}
+
+/* Tables, Alerts & Status Pills */
+html.lt-dark-mode .admin-table thead th {
+  background: #22271D;
+  color: var(--primary-green);
+  border-bottom-color: var(--border-soft);
+}
+
+html.lt-dark-mode .admin-table tbody td {
+  border-bottom-color: var(--border-soft);
+}
+
+html.lt-dark-mode .admin-table tbody tr:hover {
+  background: rgba(169, 186, 110, 0.05);
+}
+
+/* Mobile & Tablet Responsive Admin Table Cards */
+@media (max-width: 960px) {
+  html.lt-dark-mode .admin-table tbody tr {
+    background-color: #21261C;
+    border-color: var(--border-soft);
+    box-shadow: var(--shadow-sm);
+  }
+
+  html.lt-dark-mode .admin-table tbody tr:hover {
+    background-color: #262C20;
+  }
+
+  html.lt-dark-mode .admin-table tbody td {
+    color: var(--text-dark);
+  }
+
+  html.lt-dark-mode .admin-table tbody td::before {
+    color: var(--text-muted);
+  }
+
+  html.lt-dark-mode .admin-thumb,
+  html.lt-dark-mode .admin-table tbody td img {
+    border-color: var(--border-soft);
+  }
+}
+
+html.lt-dark-mode .alert-success {
+  background: rgba(92, 105, 43, 0.24);
+  border-color: rgba(169, 186, 110, 0.42);
+  color: #E3EDD0;
+}
+
+html.lt-dark-mode .alert-error {
+  background: rgba(185, 28, 28, 0.2);
+  border-color: rgba(240, 138, 123, 0.45);
+  color: #FFD6CF;
+}
+
+html.lt-dark-mode .voucher-feedback.is-success,
+html.lt-dark-mode .summary-discount,
+html.lt-dark-mode .voucher-order-tag {
+  color: #9FD8A7;
+}
+
+html.lt-dark-mode .voucher-feedback.is-error {
+  color: #F5A397;
+}
+
+/* Status Pills in Dark Mode */
+html.lt-dark-mode .status-pending {
+  background: rgba(223, 176, 125, 0.2);
+  border: 1px solid rgba(223, 176, 125, 0.36);
+  color: #F3C88B;
+}
+
+html.lt-dark-mode .status-approved {
+  background: rgba(169, 186, 110, 0.18);
+  border: 1px solid rgba(169, 186, 110, 0.34);
+  color: #C7D98E;
+}
+
+html.lt-dark-mode .status-rejected {
+  background: rgba(240, 138, 123, 0.18);
+  border: 1px solid rgba(240, 138, 123, 0.36);
+  color: #FFA89A;
+}
+
+html.lt-dark-mode .status-shipped {
+  background: rgba(120, 180, 255, 0.18);
+  border: 1px solid rgba(120, 180, 255, 0.34);
+  color: #96C6FF;
+}
+
+/* Footer */
+html.lt-dark-mode .footer,
+html.lt-dark-mode .portal-footer {
+  background: #10130E;
+  border-top: 1px solid var(--border-soft);
+  color: #E5E1D6;
+}
+
+html.lt-dark-mode .brand-light .brand-text,
+html.lt-dark-mode .footer-socials a {
+  color: #F2EFE7;
+}
+
+html.lt-dark-mode .brand-light .brand-icon {
+  background-color: #EAE5D9;
+}
+
+/* Sienna Accessibility Menu in Dark Mode */
+html.lt-dark-mode body .asw-menu {
+  background: rgba(20, 23, 18, 0.97) !important;
+  color: var(--text-dark) !important;
+  border: 1px solid var(--border-soft) !important;
+}
+
+html.lt-dark-mode body .asw-menu-header {
+  background: linear-gradient(135deg, #2D351A 0%, #202614 100%) !important;
+  border-bottom-color: var(--border-soft) !important;
+}
+
+html.lt-dark-mode body .asw-menu-reset,
+html.lt-dark-mode body .asw-menu-close {
+  background: #23281E !important;
+}
+
+html.lt-dark-mode body .asw-menu-header svg {
+  fill: var(--primary-green) !important;
+}
+
+html.lt-dark-mode body .asw-card {
+  background: #1C2018 !important;
+  border-color: var(--border-soft) !important;
+}
+
+html.lt-dark-mode body .asw-menu .lt-asw-select-wrap select.asw-select,
+html.lt-dark-mode body .asw-adjust-font,
+html.lt-dark-mode body .asw-btn,
+html.lt-dark-mode body .asw-profile-btn,
+html.lt-dark-mode .lt-asw-dark-btn {
+  background: #23281E !important;
+  border-color: var(--border-soft) !important;
+  color: var(--text-dark) !important;
+}
+
+html.lt-dark-mode body .asw-menu .lt-asw-select-wrap select.asw-select:hover,
+html.lt-dark-mode body .asw-menu .lt-asw-select-wrap select.asw-select:focus,
+html.lt-dark-mode .lt-asw-dark-btn:hover {
+  background: #2B3125 !important;
+  border-color: var(--primary-green) !important;
+}
+
+html.lt-dark-mode .lt-asw-dark-btn.is-active,
+html.lt-dark-mode body .asw-btn.asw-selected {
+  background: rgba(169, 186, 110, 0.16) !important;
+  border-color: var(--primary-green) !important;
+}
+
+html.lt-dark-mode .lt-asw-dark-icon,
+html.lt-dark-mode body .asw-profile-icon {
+  background: linear-gradient(135deg, #2B3224 0%, #1F241A 100%) !important;
+  color: var(--primary-green) !important;
+}
+
+html.lt-dark-mode .lt-asw-dark-toggle::after {
+  background: #F2EFE7;
+}
+
+html.lt-dark-mode body .asw-footer {
+  background: #141712 !important;
+  border-top-color: var(--border-soft) !important;
+}
+
+html.lt-dark-mode body .asw-menu-reset-footer-btn {
+  background: #5C692B !important;
+  color: #F6F4EC !important;
+}
+
+html.lt-dark-mode body .asw-menu-btn {
+  background: linear-gradient(135deg, #5C692B 0%, #3E471C 100%) !important;
+  border-color: #141712 !important;
+  outline-color: #5C692B !important;
+}
+
+html.lt-dark-mode body .asw-structure-modal {
+  background: #1C2018 !important;
+  color: var(--text-dark) !important;
+}
+
+/* =========================================================
+   Admin Dashboard Flash Toast Popups (10s auto-dismiss + ×)
+   ========================================================= */
+.admin-toast-stack {
+  position: fixed;
+  top: calc(var(--nav-height) + 14px);
+  right: 1.25rem;
+  z-index: 1400;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  width: min(420px, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.admin-toast {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.72rem;
+  padding: 0.9rem 0.95rem 1.05rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-soft);
+  background: #FFFFFF;
+  color: var(--text-dark);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  pointer-events: auto;
+  animation: adminToastIn 0.28s var(--ease);
+  transition: opacity 0.24s var(--ease), transform 0.24s var(--ease);
+}
+
+.admin-toast.is-leaving {
+  opacity: 0;
+  transform: translateY(-10px) scale(0.97);
+}
+
+@keyframes adminToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.admin-toast-success {
+  border-color: rgba(75, 83, 32, 0.34);
+  background: #FAF8F2;
+}
+
+.admin-toast-error {
+  border-color: rgba(163, 58, 42, 0.38);
+  background: #FDF5F3;
+}
+
+.admin-toast-icon {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  margin-top: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.admin-toast-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.admin-toast-success .admin-toast-icon {
+  color: var(--primary-green);
+}
+
+.admin-toast-error .admin-toast-icon {
+  color: var(--error);
+}
+
+.admin-toast-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-ui);
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text-dark);
+}
+
+.admin-toast-close {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  margin: -3px -4px -3px 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.25rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.18s var(--ease), color 0.18s var(--ease);
+}
+
+.admin-toast-close:hover {
+  background: rgba(75, 83, 32, 0.12);
+  color: var(--text-dark);
+}
+
+.admin-toast-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 100%;
+  transform-origin: left center;
+  animation: adminToastTimer 10s linear forwards;
+}
+
+.admin-toast.is-paused .admin-toast-progress {
+  animation-play-state: paused;
+}
+
+.admin-toast-success .admin-toast-progress {
+  background: var(--primary-green);
+}
+
+.admin-toast-error .admin-toast-progress {
+  background: var(--error);
+}
+
+@keyframes adminToastTimer {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+html.lt-dark-mode .admin-toast-success {
+  background: #202718;
+  border-color: rgba(169, 186, 110, 0.38);
+  color: #F2EFE7;
+}
+
+html.lt-dark-mode .admin-toast-error {
+  background: #2A1C19;
+  border-color: rgba(240, 138, 123, 0.42);
+  color: #FFE4DF;
+}
+
+html.lt-dark-mode .admin-toast-close:hover {
+  background: rgba(234, 222, 201, 0.14);
+  color: #FFFFFF;
+}
+
+@media (max-width: 600px) {
+  .admin-toast-stack {
+    top: calc(var(--nav-height) + 10px);
+    right: 0.75rem;
+    left: 0.75rem;
+    width: auto;
+  }
 }

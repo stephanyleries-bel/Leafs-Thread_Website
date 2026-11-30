@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#4B5320">
+  <script>try{if(localStorage.getItem('lt-dark-mode')==='1'){document.documentElement.classList.add('lt-dark-mode');document.documentElement.style.colorScheme='dark';var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content','#141712');}}catch(e){}</script>
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Leafs &amp; Thread">
@@ -38,12 +39,11 @@
       </button>
 
       <ul class="nav-links" id="navLinks">
-        <li><a href="#home" class="nav-link">Home</a></li>
         <li><a href="#shop" class="nav-link">Shop</a></li>
         <li><a href="#sustainability" class="nav-link">Sustainability</a></li>
         <li><a href="#about" class="nav-link">About</a></li>
-        <li><a href="#contact" class="nav-link">Contact</a></li>
         <li><a href="#help" class="nav-link">Help</a></li>
+        <li><a href="#contact" class="nav-link">Contact</a></li>
         <li><a href="#track" class="nav-link" id="openTrackOrder">Track Order</a></li>
         <li><a href="../index.html" class="nav-link-portal">Switch Role</a></li>
       </ul>
@@ -874,7 +874,7 @@
                   <div class="voucher-box" id="voucherBox">
                     <label for="itemVoucherSelect" class="voucher-label">Item Discount Voucher</label>
                     <select id="itemVoucherSelect" class="voucher-select" aria-label="Choose an item discount voucher">
-                      <option value="">Select available item voucher…</option>
+                      <option value="">Select available item voucher</option>
                     </select>
                     <div class="voucher-input-row" id="voucherInputRow">
                       <input type="text" id="voucherInput" name="voucherCode" placeholder="Enter item code" maxlength="40" autocomplete="off">
@@ -894,7 +894,7 @@
                   <div class="voucher-box" id="shippingVoucherBox">
                     <label for="shippingVoucherSelect" class="voucher-label">Shipping Fee Voucher</label>
                     <select id="shippingVoucherSelect" class="voucher-select" aria-label="Choose a shipping voucher">
-                      <option value="">Select available shipping voucher…</option>
+                      <option value="">Select available shipping voucher</option>
                     </select>
                     <div class="voucher-input-row" id="shippingVoucherInputRow">
                       <input type="text" id="shippingVoucherInput" name="shippingVoucherCode" placeholder="Enter shipping code" maxlength="40" autocomplete="off">

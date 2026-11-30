@@ -657,18 +657,20 @@
           (shippingConfig.freeMin > 0 ? " (orders " + pesoShort(shippingConfig.freeMin) + "+)" : "") +
           "</option>";
         refs.select.disabled = true;
+        syncVoucherPicker(refs.select);
         return;
       }
 
       if (!cfg.list.length) {
         refs.select.innerHTML = '<option value="">' + escapeHTML(cfg.emptyText) + "</option>";
         refs.select.disabled = true;
+        syncVoucherPicker(refs.select);
         return;
       }
 
       const placeholder = cfg.scope === "shipping"
-        ? "Choose a shipping voucher (" + cfg.list.length + " available)…"
-        : "Choose an item voucher (" + cfg.list.length + " available)…";
+        ? "Choose a shipping voucher (" + cfg.list.length + " available)"
+        : "Choose an item voucher (" + cfg.list.length + " available)";
 
       const opts = ['<option value="">' + escapeHTML(placeholder) + "</option>"];
       cfg.list.forEach((v) => {
@@ -688,6 +690,110 @@
 
       refs.select.innerHTML = opts.join("");
       refs.select.disabled = false;
+      syncVoucherPicker(refs.select);
+    });
+  }
+
+  function syncVoucherPicker(selectEl) {
+    if (!selectEl || !selectEl.parentElement) return;
+    selectEl.classList.add("voucher-select-native");
+
+    let picker = selectEl.parentElement.querySelector('.voucher-picker[data-for="' + selectEl.id + '"]');
+    if (!picker) {
+      picker = document.createElement("div");
+      picker.className = "voucher-picker";
+      picker.dataset.for = selectEl.id;
+      picker.innerHTML =
+        '<button type="button" class="voucher-picker-trigger" aria-haspopup="listbox" aria-expanded="false">' +
+          '<span class="voucher-picker-label"></span>' +
+          '<svg class="voucher-picker-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '<polyline points="5 8 10 13 15 8"/>' +
+          '</svg>' +
+        '</button>' +
+        '<div class="voucher-picker-menu" role="listbox" hidden></div>';
+      selectEl.insertAdjacentElement("afterend", picker);
+
+      const trigger = picker.querySelector(".voucher-picker-trigger");
+      const menu = picker.querySelector(".voucher-picker-menu");
+
+      trigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (trigger.disabled) return;
+        const willOpen = menu.hidden;
+        document.querySelectorAll(".voucher-picker.is-open").forEach((other) => {
+          if (other !== picker) {
+            other.classList.remove("is-open");
+            const om = other.querySelector(".voucher-picker-menu");
+            const ot = other.querySelector(".voucher-picker-trigger");
+            if (om) om.hidden = true;
+            if (ot) ot.setAttribute("aria-expanded", "false");
+          }
+        });
+        menu.hidden = !willOpen;
+        picker.classList.toggle("is-open", willOpen);
+        trigger.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      });
+
+      document.addEventListener("click", (e) => {
+        if (!menu.hidden && !picker.contains(e.target)) {
+          menu.hidden = true;
+          picker.classList.remove("is-open");
+          trigger.setAttribute("aria-expanded", "false");
+        }
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !menu.hidden) {
+          menu.hidden = true;
+          picker.classList.remove("is-open");
+          trigger.setAttribute("aria-expanded", "false");
+          trigger.focus();
+        }
+      });
+    }
+
+    const trigger = picker.querySelector(".voucher-picker-trigger");
+    const labelEl = picker.querySelector(".voucher-picker-label");
+    const menu = picker.querySelector(".voucher-picker-menu");
+    const options = Array.from(selectEl.options);
+    const activeOpt = options[selectEl.selectedIndex] || options[0];
+
+    trigger.disabled = selectEl.disabled;
+    picker.classList.toggle("is-disabled", selectEl.disabled);
+    labelEl.textContent = activeOpt ? activeOpt.textContent : "";
+
+    menu.innerHTML = "";
+    options.forEach((opt) => {
+      if (!opt.value) return;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "voucher-picker-option" + (opt.selected ? " is-selected" : "");
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", opt.selected ? "true" : "false");
+      btn.disabled = opt.disabled;
+
+      const full = opt.textContent || "";
+      const dashIdx = full.indexOf(" — ");
+      if (dashIdx > 0) {
+        const codePart = full.slice(0, dashIdx);
+        const restPart = full.slice(dashIdx + 3);
+        btn.innerHTML =
+          '<span class="voucher-opt-code">' + escapeHTML(codePart) + '</span>' +
+          '<span class="voucher-opt-detail">' + escapeHTML(restPart) + '</span>';
+      } else {
+        btn.innerHTML = '<span class="voucher-opt-detail">' + escapeHTML(full) + '</span>';
+      }
+
+      btn.addEventListener("click", () => {
+        if (opt.disabled) return;
+        selectEl.value = opt.value;
+        menu.hidden = true;
+        picker.classList.remove("is-open");
+        trigger.setAttribute("aria-expanded", "false");
+        syncVoucherPicker(selectEl);
+        selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      menu.appendChild(btn);
     });
   }
 
@@ -702,12 +808,16 @@
         if (refs.appliedLabel) refs.appliedLabel.textContent = applied.label || "";
         if (refs.select && refs.select.querySelector('option[value="' + applied.code + '"]')) {
           refs.select.value = applied.code;
+          syncVoucherPicker(refs.select);
         }
       } else {
         refs.inputRow.hidden = false;
         refs.appliedBar.hidden = true;
         if (refs.input) refs.input.value = "";
-        if (refs.select) refs.select.value = "";
+        if (refs.select) {
+          refs.select.value = "";
+          syncVoucherPicker(refs.select);
+        }
       }
     }
     updateVoucherAccordionBadge();
@@ -1652,6 +1762,10 @@
     const sections = links
       .map((l) => document.querySelector(l.getAttribute("href")))
       .filter(Boolean);
+    const homeEl = document.querySelector("#home");
+    if (homeEl && !sections.includes(homeEl)) {
+      sections.unshift(homeEl);
+    }
 
     if (!("IntersectionObserver" in window)) return;
 

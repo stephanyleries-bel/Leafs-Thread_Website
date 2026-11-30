@@ -63,6 +63,12 @@ function env(string $key, string $default = ''): string
 
 load_env(dirname(__DIR__) . '/.env');
 
+// Keep PHP and MySQL timestamps aligned (defaults to Philippine Time)
+$appTimezone = env('APP_TIMEZONE', 'Asia/Manila');
+if ($appTimezone !== '' && @date_default_timezone_set($appTimezone) === false) {
+    date_default_timezone_set('Asia/Manila');
+}
+
 /**
  * Returns a PDO connection. When $jsonErrors is true (API endpoints),
  * responds with HTTP 500 JSON on failure; otherwise throws PDOException.
@@ -92,6 +98,8 @@ function get_db(bool $jsonErrors = true): PDO
 
     try {
         $pdo = new PDO($dsn, $user, $pass, $options);
+        $tzOffset = (new DateTimeImmutable('now'))->format('P');
+        $pdo->exec('SET time_zone = ' . $pdo->quote($tzOffset));
         return $pdo;
     } catch (PDOException $e) {
         error_log('[Leafs & Thread] DB connection failed: ' . $e->getMessage());

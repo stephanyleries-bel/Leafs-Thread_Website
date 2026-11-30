@@ -673,6 +673,20 @@ function peso(float $amount): string
 {
     return '₱' . number_format($amount, 2);
 }
+
+$nameParts = preg_split('/\s+/', trim($adminName)) ?: [];
+$adminInitials = '';
+foreach ($nameParts as $part) {
+    if ($part !== '') {
+        $adminInitials .= mb_strtoupper(mb_substr($part, 0, 1));
+        if (mb_strlen($adminInitials) >= 2) {
+            break;
+        }
+    }
+}
+if ($adminInitials === '') {
+    $adminInitials = 'M';
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -680,6 +694,7 @@ function peso(float $amount): string
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#4B5320">
+  <script>try{if(localStorage.getItem('lt-dark-mode')==='1'){document.documentElement.classList.add('lt-dark-mode');document.documentElement.style.colorScheme='dark';var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content','#141712');}}catch(e){}</script>
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Leafs &amp; Thread">
@@ -709,12 +724,79 @@ function peso(float $amount): string
       </a>
 
       <div class="admin-nav-actions">
-        <span class="admin-user-pill" title="<?= h($adminEmail) ?>">
-          <strong><?= h($adminName) ?></strong>
-          <span class="role-badge<?= $isMainManager ? ' role-badge-main' : '' ?>"><?= h($adminRole) ?></span>
-        </span>
-        <a href="../pages/shop.html" class="btn btn-outline btn-sm"><span class="label-extra">View </span>Storefront</a>
-        <a href="admin-logout.php" class="btn btn-primary btn-sm" data-confirm-title="Log Out?" data-confirm="Are you sure you want to log out of the Manager Dashboard?" data-confirm-ok="Log Out">Log Out</a>
+        <div class="admin-account-menu" id="adminAccountMenu">
+          <button
+            type="button"
+            class="admin-account-trigger"
+            id="adminAccountTrigger"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="adminAccountDropdown"
+            title="<?= h($adminName . ($adminEmail !== '' ? ' (' . $adminEmail . ')' : '')) ?>"
+          >
+            <span class="admin-avatar<?= $isMainManager ? ' admin-avatar-main' : '' ?>" aria-hidden="true"><?= h($adminInitials) ?></span>
+            <span class="admin-account-meta">
+              <strong class="admin-account-name"><?= h($adminName) ?></strong>
+              <span class="role-badge<?= $isMainManager ? ' role-badge-main' : '' ?>"><?= h($adminRole) ?></span>
+            </span>
+            <svg class="admin-account-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="5 8 10 13 15 8"></polyline>
+            </svg>
+          </button>
+
+          <div class="admin-account-dropdown" id="adminAccountDropdown" role="menu" hidden>
+            <div class="admin-account-summary">
+              <div class="admin-account-summary-head">
+                <strong><?= h($adminName) ?></strong>
+                <span class="role-badge<?= $isMainManager ? ' role-badge-main' : '' ?>"><?= h($adminRole) ?></span>
+              </div>
+              <?php if ($adminEmail !== ''): ?>
+                <span class="admin-account-email"><?= h($adminEmail) ?></span>
+              <?php endif; ?>
+            </div>
+
+            <div class="admin-account-divider" role="separator"></div>
+
+            <a href="../pages/shop.html" class="admin-account-item" role="menuitem">
+              <svg class="admin-account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 9l2-5h14l2 5"></path>
+                <path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"></path>
+                <path d="M5 12v8h14v-8"></path>
+              </svg>
+              <span>View Storefront</span>
+            </a>
+
+            <a href="../index.html" class="admin-account-item" role="menuitem">
+              <svg class="admin-account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16 3h5v5"></path>
+                <path d="M4 20L21 3"></path>
+                <path d="M21 16v5h-5"></path>
+                <path d="M15 15l6 6"></path>
+                <path d="M4 4l5 5"></path>
+              </svg>
+              <span>Switch Portal</span>
+            </a>
+
+            <div class="admin-account-divider" role="separator"></div>
+
+            <a
+              href="admin-logout.php"
+              class="admin-account-item admin-account-item-danger"
+              role="menuitem"
+              data-confirm-title="Log Out?"
+              data-confirm="Are you sure you want to log out of the Manager Dashboard?"
+              data-confirm-ok="Log Out"
+              data-confirm-variant="danger"
+            >
+              <svg class="admin-account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                <polyline points="16 17 21 12 16 7"></polyline>
+                <line x1="21" y1="12" x2="9" y2="12"></line>
+              </svg>
+              <span>Log Out</span>
+            </a>
+          </div>
+        </div>
       </div>
     </nav>
   </header>
@@ -727,15 +809,39 @@ function peso(float $amount): string
           <p class="eyebrow">Operations Overview</p>
           <h1>Store <em>Dashboard</em></h1>
         </div>
-        <a href="../index.html" class="portal-back-link">Role Selection Portal</a>
       </header>
 
-      <?php if ($flashSuccess !== ''): ?>
-        <div class="alert alert-success" role="status"><?= h($flashSuccess) ?></div>
-      <?php endif; ?>
+      <?php if ($flashSuccess !== '' || $flashError !== ''): ?>
+        <div class="admin-toast-stack" id="adminToastStack" aria-live="polite">
+          <?php if ($flashSuccess !== ''): ?>
+            <div class="admin-toast admin-toast-success" role="status" data-auto-dismiss="10000">
+              <span class="admin-toast-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+                  <polyline points="22 4 12 14.01 9 11.01"/>
+                </svg>
+              </span>
+              <span class="admin-toast-text"><?= h($flashSuccess) ?></span>
+              <button type="button" class="admin-toast-close" aria-label="Dismiss notification">&times;</button>
+              <span class="admin-toast-progress" aria-hidden="true"></span>
+            </div>
+          <?php endif; ?>
 
-      <?php if ($flashError !== ''): ?>
-        <div class="alert alert-error" role="alert"><?= h($flashError) ?></div>
+          <?php if ($flashError !== ''): ?>
+            <div class="admin-toast admin-toast-error" role="alert" data-auto-dismiss="10000">
+              <span class="admin-toast-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"/>
+                  <line x1="12" y1="8" x2="12" y2="12"/>
+                  <line x1="12" y1="16" x2="12.01" y2="16"/>
+                </svg>
+              </span>
+              <span class="admin-toast-text"><?= h($flashError) ?></span>
+              <button type="button" class="admin-toast-close" aria-label="Dismiss notification">&times;</button>
+              <span class="admin-toast-progress" aria-hidden="true"></span>
+            </div>
+          <?php endif; ?>
+        </div>
       <?php endif; ?>
 
       <!-- KPI Cards -->
@@ -1883,6 +1989,94 @@ function peso(float $amount): string
             /* clipboard unavailable */
           }
         });
+      });
+
+      // Managerial account dropdown menu
+      const accountMenu = document.getElementById('adminAccountMenu');
+      const accountTrigger = document.getElementById('adminAccountTrigger');
+      const accountDropdown = document.getElementById('adminAccountDropdown');
+      if (accountMenu && accountTrigger && accountDropdown) {
+        function closeAccountMenu() {
+          accountDropdown.hidden = true;
+          accountTrigger.setAttribute('aria-expanded', 'false');
+          accountMenu.classList.remove('is-open');
+        }
+
+        function toggleAccountMenu() {
+          const nextOpen = accountDropdown.hidden;
+          accountDropdown.hidden = !nextOpen;
+          accountTrigger.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+          accountMenu.classList.toggle('is-open', nextOpen);
+        }
+
+        accountTrigger.addEventListener('click', function (e) {
+          e.stopPropagation();
+          toggleAccountMenu();
+        });
+
+        accountDropdown.addEventListener('click', function (e) {
+          if (e.target.closest('a[role="menuitem"]')) {
+            closeAccountMenu();
+          }
+        });
+
+        document.addEventListener('click', function (e) {
+          if (!accountDropdown.hidden && !accountMenu.contains(e.target)) {
+            closeAccountMenu();
+          }
+        });
+
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && !accountDropdown.hidden) {
+            closeAccountMenu();
+            accountTrigger.focus();
+          }
+        });
+      }
+
+      // Auto-dismissing flash toast popups (10s timer + manual × button)
+      document.querySelectorAll('.admin-toast').forEach(function (toast) {
+        const duration = parseInt(toast.getAttribute('data-auto-dismiss') || '10000', 10);
+        let dismissTimer = null;
+        let remaining = duration;
+        let startedAt = Date.now();
+
+        function dismissToast() {
+          if (toast.classList.contains('is-leaving')) return;
+          if (dismissTimer) clearTimeout(dismissTimer);
+          toast.classList.add('is-leaving');
+          setTimeout(function () {
+            const stack = toast.parentElement;
+            toast.remove();
+            if (stack && stack.children.length === 0) {
+              stack.remove();
+            }
+          }, 260);
+        }
+
+        function startTimer() {
+          startedAt = Date.now();
+          toast.classList.remove('is-paused');
+          dismissTimer = setTimeout(dismissToast, remaining);
+        }
+
+        function pauseTimer() {
+          if (!dismissTimer) return;
+          clearTimeout(dismissTimer);
+          dismissTimer = null;
+          remaining = Math.max(0, remaining - (Date.now() - startedAt));
+          toast.classList.add('is-paused');
+        }
+
+        const closeBtn = toast.querySelector('.admin-toast-close');
+        if (closeBtn) {
+          closeBtn.addEventListener('click', dismissToast);
+        }
+
+        toast.addEventListener('mouseenter', pauseTimer);
+        toast.addEventListener('mouseleave', startTimer);
+
+        startTimer();
       });
     })();
   </script>

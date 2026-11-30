@@ -11,6 +11,7 @@
   "use strict";
 
   const STORAGE_KEY = "asw-user-settings";
+  const DARK_MODE_KEY = "lt-dark-mode";
   const root = document.documentElement;
 
   const state = {
@@ -18,8 +19,58 @@
     imageTooltips: false,
     hideImages: false,
     superFocus: false,
+    darkMode: false,
     lang: "en",
   };
+
+  /* ---------- Warm Botanical Dark Mode ---------- */
+  function readDarkMode() {
+    try {
+      return localStorage.getItem(DARK_MODE_KEY) === "1";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function saveDarkMode(enabled) {
+    try {
+      localStorage.setItem(DARK_MODE_KEY, enabled ? "1" : "0");
+    } catch (_) {
+      /* ignore storage restrictions */
+    }
+  }
+
+  function syncDarkModeUI() {
+    const btn = document.getElementById("ltAswDarkModeBtn");
+    if (!btn) return;
+    btn.classList.toggle("is-active", state.darkMode);
+    btn.setAttribute("aria-pressed", state.darkMode ? "true" : "false");
+    const statusText = btn.querySelector(".lt-asw-dark-desc");
+    if (statusText) {
+      statusText.textContent = state.darkMode
+        ? "Warm night-moss theme active. Click to switch to light."
+        : "Warm botanical dark theme for low-light comfort.";
+    }
+  }
+
+  function applyDarkMode(enabled, persist) {
+    state.darkMode = Boolean(enabled);
+    root.classList.toggle("lt-dark-mode", state.darkMode);
+    root.style.colorScheme = state.darkMode ? "dark" : "light";
+
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute("content", state.darkMode ? "#141712" : "#4B5320");
+    }
+
+    if (persist) {
+      saveDarkMode(state.darkMode);
+    }
+    syncDarkModeUI();
+  }
+
+  // Apply saved dark mode as early as possible to minimize flash
+  applyDarkMode(readDarkMode(), false);
 
   let activeSpokenEl = null;
   let tooltipEl = null;
@@ -350,16 +401,127 @@
     window.setTimeout(syncFromSienna, 30);
   }
 
+  /* ---------- Enhance Sienna Menu UI (Language Dropdown + Dark Mode) ---------- */
+  function enhanceSiennaMenu() {
+    const menu = document.querySelector(".asw-menu");
+    if (!menu) return;
+
+    // 1. Upgrade Language Dropdown UI
+    const select = menu.querySelector("select.asw-select");
+    if (select && !select.dataset.ltEnhanced) {
+      select.dataset.ltEnhanced = "1";
+      const langCard = select.closest(".asw-card") || select.parentElement;
+      if (langCard) {
+        langCard.classList.add("lt-asw-lang-card");
+
+        if (!langCard.querySelector(".lt-asw-lang-header")) {
+          const header = document.createElement("div");
+          header.className = "lt-asw-lang-header";
+          header.innerHTML =
+            '<span class="lt-asw-lang-icon" aria-hidden="true">' +
+              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
+                '<circle cx="12" cy="12" r="10"/>' +
+                '<line x1="2" y1="12" x2="22" y2="12"/>' +
+                '<path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>' +
+              '</svg>' +
+            '</span>' +
+            '<span class="asw-card-title lt-asw-lang-title">Language</span>';
+          select.parentElement.insertBefore(header, select);
+        }
+
+        if (!select.parentElement.classList.contains("lt-asw-select-wrap")) {
+          const wrap = document.createElement("div");
+          wrap.className = "lt-asw-select-wrap";
+          select.parentElement.insertBefore(wrap, select);
+          wrap.appendChild(select);
+
+          const chevron = document.createElement("span");
+          chevron.className = "lt-asw-select-chevron";
+          chevron.setAttribute("aria-hidden", "true");
+          chevron.innerHTML =
+            '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+              '<polyline points="5 8 10 13 15 8"/>' +
+            '</svg>';
+          wrap.appendChild(chevron);
+        }
+      }
+    }
+
+    // 2. Inject Aesthetic Dark Mode Card right below Language Card
+    if (!menu.querySelector("#ltAswAppearanceCard")) {
+      const langCard = select ? (select.closest(".asw-card") || select.parentElement) : null;
+      const host = langCard ? langCard.parentElement : (menu.querySelector(".asw-menu-content") || menu);
+      if (host) {
+        const card = document.createElement("div");
+        card.id = "ltAswAppearanceCard";
+        card.className = "asw-card lt-asw-appearance-card";
+        card.innerHTML =
+          '<div class="asw-card-title lt-asw-appearance-title">Appearance</div>' +
+          '<button type="button" id="ltAswDarkModeBtn" class="lt-asw-dark-btn" aria-pressed="false">' +
+            '<span class="lt-asw-dark-icon" aria-hidden="true">' +
+              '<svg class="lt-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
+                '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>' +
+              '</svg>' +
+              '<svg class="lt-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
+                '<circle cx="12" cy="12" r="4"/>' +
+                '<path d="M12 2v2"/><path d="M12 20v2"/>' +
+                '<path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>' +
+                '<path d="M2 12h2"/><path d="M20 12h2"/>' +
+                '<path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>' +
+              '</svg>' +
+            '</span>' +
+            '<span class="lt-asw-dark-copy">' +
+              '<span class="lt-asw-dark-label">Dark Mode</span>' +
+              '<span class="lt-asw-dark-desc">Warm botanical dark theme for low-light comfort.</span>' +
+            '</span>' +
+            '<span class="lt-asw-dark-toggle" aria-hidden="true"></span>' +
+          '</button>';
+
+        if (langCard && langCard.parentElement === host) {
+          langCard.insertAdjacentElement("afterend", card);
+        } else {
+          host.insertBefore(card, host.firstChild);
+        }
+
+        const darkBtn = card.querySelector("#ltAswDarkModeBtn");
+        if (darkBtn) {
+          darkBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            applyDarkMode(!state.darkMode, true);
+          });
+        }
+        syncDarkModeUI();
+      }
+    }
+  }
+
   /* ---------- Init ---------- */
   function init() {
     syncFromSienna();
+    applyDarkMode(readDarkMode(), false);
+    enhanceSiennaMenu();
+
+    // Watch for Sienna widget mounting / re-rendering its menu
+    if ("MutationObserver" in window && document.body) {
+      const observer = new MutationObserver(() => {
+        if (document.querySelector(".asw-menu") && !document.querySelector("#ltAswAppearanceCard")) {
+          enhanceSiennaMenu();
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
 
     // Sync whenever the user clicks any button/profile/reset inside Sienna's menu
     document.addEventListener(
       "click",
       (e) => {
-        if (e.target && e.target.closest && e.target.closest(".asw-menu, .asw-widget")) {
+        if (!e.target || !e.target.closest) return;
+        if (e.target.closest(".asw-menu-reset, .asw-menu-reset-footer-btn")) {
+          applyDarkMode(false, true);
+        }
+        if (e.target.closest(".asw-menu, .asw-widget")) {
           scheduleSync();
+          window.setTimeout(enhanceSiennaMenu, 40);
         }
       },
       true
@@ -368,6 +530,7 @@
     // Cross-tab synchronization
     window.addEventListener("storage", (e) => {
       if (e.key === STORAGE_KEY) syncFromSienna();
+      if (e.key === DARK_MODE_KEY) applyDarkMode(e.newValue === "1", false);
     });
 
     // Screen reader listeners
