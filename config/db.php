@@ -81,6 +81,10 @@ if ($appTimezone !== '' && @date_default_timezone_set($appTimezone) === false) {
     date_default_timezone_set('Asia/Manila');
 }
 
+// Bootstrap Laravel-style system logger & PHP error/exception handlers
+require_once __DIR__ . '/logger.php';
+lt_register_error_handlers();
+
 /**
  * Returns a PDO connection. When $jsonErrors is true (API endpoints),
  * responds with HTTP 500 JSON on failure; otherwise throws PDOException.
@@ -114,7 +118,12 @@ function get_db(bool $jsonErrors = true): PDO
         $pdo->exec('SET time_zone = ' . $pdo->quote($tzOffset));
         return $pdo;
     } catch (PDOException $e) {
-        error_log('[Leafs & Thread] DB connection failed: ' . $e->getMessage());
+        // Omit raw stacktrace here so PDO::__construct() arguments (DB_PASS) can never leak on PHP < 8.2
+        lt_log('critical', 'DB connection failed: ' . $e->getMessage(), [
+            'host'     => $host,
+            'database' => $name,
+            'code'     => $e->getCode(),
+        ]);
 
         if (!$jsonErrors) {
             throw $e;
@@ -764,7 +773,7 @@ function get_shipping_settings(PDO $pdo): array
             }
         }
     } catch (Throwable $e) {
-        error_log('[Leafs & Thread] Shipping settings fallback used: ' . $e->getMessage());
+        lt_log_warning('Shipping settings fallback used: ' . $e->getMessage(), [], $e);
     }
 
     return $defaults;
@@ -911,7 +920,7 @@ function check_rate_limit(PDO $pdo, string $bucket, int $maxAttempts, int $windo
         $inc->execute([':k' => $key]);
         return ['allowed' => true, 'retry_after' => 0];
     } catch (Throwable $e) {
-        error_log('[Leafs & Thread] Rate limit check failed: ' . $e->getMessage());
+        lt_log_warning('Rate limit check failed: ' . $e->getMessage(), ['bucket' => $bucket], $e);
         return ['allowed' => true, 'retry_after' => 0];
     }
 }
@@ -967,6 +976,6 @@ function log_audit_event(PDO $pdo, array $event): void
             ':user_agent'  => $ua !== '' ? $ua : null,
         ]);
     } catch (Throwable $e) {
-        error_log('[Leafs & Thread] Audit log write failed: ' . $e->getMessage());
+        lt_log_exception($e, 'Audit log write failed', ['category' => $event['category'] ?? 'system', 'action' => $event['action'] ?? '']);
     }
 }

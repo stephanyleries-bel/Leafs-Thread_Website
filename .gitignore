@@ -1,6 +1,9 @@
 # Environment secrets
 .env
 
+# System log files (Laravel-style daily/single logs)
+storage/logs/*.log
+
 # OS & editor files
 .DS_Store
 Thumbs.db

@@ -105,7 +105,7 @@ try {
         }
     }
 } catch (Throwable $e) {
-    error_log('[Leafs & Thread] Product catalogue fallback used: ' . $e->getMessage());
+    lt_log_warning('Product catalogue fallback used: ' . $e->getMessage(), [], $e);
 }
 $VALID_SIZES       = ['S', 'M', 'L', 'XL'];
 $shipSettings      = get_shipping_settings($pdo);
@@ -443,7 +443,7 @@ try {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
-    error_log('[Leafs & Thread] Order insert/stock update failed: ' . $e->getMessage());
+    lt_log_exception($e, 'Order insert/stock update failed');
     respond(500, [
         'success' => false,
         'message' => 'We could not save your order right now. Please try again.',

@@ -212,7 +212,7 @@ if (function_exists('curl_init')) {
 $isDebug = in_array(strtolower(trim(env('APP_DEBUG', 'false'))), ['1', 'true', 'yes', 'on'], true);
 
 if ($responseBody === false) {
-    error_log('[Leafs & Thread Chatbot] Transport error: ' . $transportErr);
+    lt_log_error('Chatbot transport error: ' . $transportErr, ['service' => 'gemini']);
     http_response_code(502);
     $out = [
         'success' => false,
@@ -227,7 +227,7 @@ if ($responseBody === false) {
 
 $decoded = json_decode((string)$responseBody, true);
 if (!is_array($decoded)) {
-    error_log('[Leafs & Thread Chatbot] Invalid API response (HTTP ' . $httpCode . ')');
+    lt_log_error('Chatbot invalid API response', ['service' => 'gemini', 'http_code' => $httpCode]);
     http_response_code(502);
     $out = [
         'success' => false,
@@ -242,7 +242,7 @@ if (!is_array($decoded)) {
 
 if ($httpCode < 200 || $httpCode >= 300) {
     $apiErrMsg = (string)($decoded['error']['message'] ?? 'Unknown Gemini API error');
-    error_log('[Leafs & Thread Chatbot] Gemini API HTTP ' . $httpCode . ': ' . $apiErrMsg);
+    lt_log_error('Gemini API error: ' . $apiErrMsg, ['service' => 'gemini', 'http_code' => $httpCode]);
 
     if ($httpCode === 401 || $httpCode === 403) {
         $userMsg = 'The AI assistant API key appears invalid or unauthorized. Please check GEMINI_API_KEY in .env.';

@@ -23,7 +23,7 @@ if (!empty($_SESSION['admin_id'])) {
             'details'     => 'Signed out of the Manager Portal.',
         ]);
     } catch (Throwable $e) {
-        error_log('[Leafs & Thread] Logout audit log error: ' . $e->getMessage());
+        lt_log_exception($e, 'Logout audit log error');
     }
 }
 

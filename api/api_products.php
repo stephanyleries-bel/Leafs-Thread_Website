@@ -46,7 +46,7 @@ try {
 
     echo json_encode(['success' => true, 'products' => $products], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
-    error_log('[Leafs & Thread] api_products failed: ' . $e->getMessage());
+    lt_log_exception($e, 'api_products failed');
     http_response_code(500);
     echo json_encode(['success' => false, 'message' => 'Could not load products.']);
 }

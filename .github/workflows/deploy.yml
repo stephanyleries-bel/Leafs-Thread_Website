@@ -60,4 +60,5 @@ jobs:
             README.md
             router.php
             database/**
+            storage/logs/*.log
 

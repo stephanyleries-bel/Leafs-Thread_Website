@@ -94,7 +94,7 @@ try {
         'total_amount'    => $finalTotal,
     ]);
 } catch (Throwable $e) {
-    error_log('[Leafs & Thread] Validate voucher error: ' . $e->getMessage());
+    lt_log_exception($e, 'Validate voucher error');
     voucher_respond(500, [
         'success' => false,
         'message' => 'Unable to verify voucher code right now. Please try again.',

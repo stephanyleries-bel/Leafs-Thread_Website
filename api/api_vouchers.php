@@ -68,7 +68,7 @@ try {
         'shipping_vouchers' => $shippingVouchers,
     ], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
-    error_log('[Leafs & Thread] Public vouchers error: ' . $e->getMessage());
+    lt_log_exception($e, 'Public vouchers error');
     http_response_code(500);
     echo json_encode([
         'success' => false,

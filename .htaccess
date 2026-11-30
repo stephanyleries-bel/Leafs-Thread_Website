@@ -19,7 +19,7 @@ ErrorDocument 404 /errors/404.php
     RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
     RewriteRule (^|/)\. - [F,L]
-    RewriteRule ^(config|database|wp-admin|wp-login\.php|wp-content|xmlrpc\.php|phpinfo\.php|phpmyadmin|cgi-bin)(/|$) errors/403.php [L,NC]
+    RewriteRule ^(config|database|storage|wp-admin|wp-login\.php|wp-content|xmlrpc\.php|phpinfo\.php|phpmyadmin|cgi-bin)(/|$) errors/403.php [L,NC]
 
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d

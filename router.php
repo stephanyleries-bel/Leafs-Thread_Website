@@ -36,7 +36,7 @@ foreach (explode('/', trim($decodedPath, '/')) as $segment) {
 }
 
 // Block internal directories, sensitive files, and common scanner probes
-$restrictedPrefixes = ['/config', '/database', '/wp-admin', '/wp-content', '/phpmyadmin', '/cgi-bin'];
+$restrictedPrefixes = ['/config', '/database', '/storage', '/wp-admin', '/wp-content', '/phpmyadmin', '/cgi-bin'];
 foreach ($restrictedPrefixes as $prefix) {
     if ($lowerPath === $prefix || str_starts_with($lowerPath, $prefix . '/')) {
         lt_render_error_page(403, $path, 'Access to internal directories and protected routes is restricted.');

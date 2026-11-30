@@ -177,7 +177,7 @@ try {
         ],
     ]);
 } catch (Throwable $e) {
-    error_log('[Leafs & Thread] Track order error: ' . $e->getMessage());
+    lt_log_exception($e, 'Track order error');
     track_respond(500, [
         'success' => false,
         'message' => 'Unable to look up your order right now. Please try again.',
