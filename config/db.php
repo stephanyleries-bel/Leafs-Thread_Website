@@ -282,45 +282,62 @@ function ensure_portal_tables(PDO $pdo): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
     );
 
-    // Sync Main Manager account from .env so it is always approved and active
-    $mainEmail = strtolower(trim(env('MAIN_ADMIN_EMAIL', '')));
-    $mainPass  = env('MAIN_ADMIN_PASSWORD', '');
-    $mainName  = trim(env('MAIN_ADMIN_NAME', 'Main Manager'));
+    // Sync Main Manager account(s) from .env so they are always approved and active
+    // Supports comma-separated lists in MAIN_ADMIN_EMAIL and MAIN_ADMIN_NAME
+    $rawMainEmails = env('MAIN_ADMIN_EMAIL', '');
+    $mainPass      = env('MAIN_ADMIN_PASSWORD', '');
+    $rawMainNames  = env('MAIN_ADMIN_NAME', 'Main Manager');
 
-    if ($mainEmail !== '' && $mainPass !== '') {
-        $checkMain = $pdo->prepare('SELECT id, password_hash, role, status FROM admins WHERE email = :email LIMIT 1');
-        $checkMain->execute([':email' => $mainEmail]);
-        $existingMain = $checkMain->fetch();
+    $mainEmails = array_values(array_filter(
+        array_map(static fn(string $e): string => strtolower(trim($e)), explode(',', $rawMainEmails)),
+        static fn(string $e): bool => $e !== ''
+    ));
+    $mainNames = array_values(array_map(static fn(string $n): string => trim($n), explode(',', $rawMainNames)));
 
-        if (!$existingMain) {
-            $insMain = $pdo->prepare(
-                'INSERT INTO admins (full_name, email, password_hash, role, status)
-                 VALUES (:full_name, :email, :password_hash, "Main Manager", "approved")'
-            );
-            $insMain->execute([
-                ':full_name'     => mb_substr($mainName !== '' ? $mainName : 'Main Manager', 0, 150),
-                ':email'         => mb_substr($mainEmail, 0, 190),
-                ':password_hash' => password_hash($mainPass, PASSWORD_DEFAULT),
-            ]);
-        } else {
-            $needsUpdate = ($existingMain['role'] !== 'Main Manager')
-                || ($existingMain['status'] !== 'approved')
-                || !password_verify($mainPass, (string)$existingMain['password_hash']);
+    if (!empty($mainEmails) && $mainPass !== '') {
+        $checkMain = $pdo->prepare('SELECT id, full_name, password_hash, role, status FROM admins WHERE email = :email LIMIT 1');
+        $insMain = $pdo->prepare(
+            'INSERT INTO admins (full_name, email, password_hash, role, status)
+             VALUES (:full_name, :email, :password_hash, "Main Manager", "approved")'
+        );
+        $updMain = $pdo->prepare(
+            'UPDATE admins
+             SET full_name = :full_name,
+                 password_hash = :password_hash,
+                 role = "Main Manager",
+                 status = "approved"
+             WHERE id = :id'
+        );
 
-            if ($needsUpdate) {
-                $updMain = $pdo->prepare(
-                    'UPDATE admins
-                     SET full_name = :full_name,
-                         password_hash = :password_hash,
-                         role = "Main Manager",
-                         status = "approved"
-                     WHERE id = :id'
-                );
-                $updMain->execute([
-                    ':full_name'     => mb_substr($mainName !== '' ? $mainName : 'Main Manager', 0, 150),
+        foreach ($mainEmails as $idx => $mainEmail) {
+            $mainName = ($mainNames[$idx] ?? '') !== ''
+                ? $mainNames[$idx]
+                : (($mainNames[0] ?? '') !== '' ? $mainNames[0] : 'Main Manager');
+            $safeName  = mb_substr($mainName, 0, 150);
+            $safeEmail = mb_substr($mainEmail, 0, 190);
+
+            $checkMain->execute([':email' => $safeEmail]);
+            $existingMain = $checkMain->fetch();
+
+            if (!$existingMain) {
+                $insMain->execute([
+                    ':full_name'     => $safeName,
+                    ':email'         => $safeEmail,
                     ':password_hash' => password_hash($mainPass, PASSWORD_DEFAULT),
-                    ':id'            => (int)$existingMain['id'],
                 ]);
+            } else {
+                $needsUpdate = ($existingMain['role'] !== 'Main Manager')
+                    || ($existingMain['status'] !== 'approved')
+                    || ((string)($existingMain['full_name'] ?? '') !== $safeName)
+                    || !password_verify($mainPass, (string)$existingMain['password_hash']);
+
+                if ($needsUpdate) {
+                    $updMain->execute([
+                        ':full_name'     => $safeName,
+                        ':password_hash' => password_hash($mainPass, PASSWORD_DEFAULT),
+                        ':id'            => (int)$existingMain['id'],
+                    ]);
+                }
             }
         }
     }
