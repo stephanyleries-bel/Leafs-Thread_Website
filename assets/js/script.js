@@ -69,6 +69,12 @@
       '<path d="M100 56C120 70 130 96 132 128" fill="#4B5320" opacity=".85"/>' +
       '<path d="M56 112C80 118 120 118 144 112" stroke="#4B5320" stroke-width="5" fill="none"/>' +
       "</svg>",
+    set:
+      '<svg viewBox="0 0 200 200" aria-hidden="true" focusable="false">' +
+      '<path d="M76 16L100 24L124 16L156 32L146 58L134 54V100H66V54L54 58L44 32Z" fill="#F3EEE3" stroke="#4B5320" stroke-width="2.2" stroke-linejoin="round"/>' +
+      '<path d="M68 106H132L142 186H108L100 138L92 186H58Z" fill="#E4D6BA" stroke="#4B5320" stroke-width="2.2" stroke-linejoin="round"/>' +
+      '<rect x="68" y="106" width="64" height="10" fill="#4B5320"/>' +
+      "</svg>",
   };
 
   /* ---------- Product Catalogue (default fallback + live DB sync) ---------- */
@@ -76,14 +82,14 @@
     {
       id: "lt-001",
       name: "Katsa Upcycled Button-Down Shirt",
-      price: 890,
+      price: 750,
       variants: {
-        S: { price: 890, stock: 10 },
-        M: { price: 890, stock: 12 },
-        L: { price: 940, stock: 8 },
-        XL: { price: 990, stock: 6 },
+        S: { price: 750, stock: 10 },
+        M: { price: 750, stock: 12 },
+        L: { price: 750, stock: 8 },
+        XL: { price: 750, stock: 6 },
       },
-      tag: "Upcycled Katsa",
+      tag: "Upcycled Katsa · Top",
       badge: "Signature",
       art: "shirt",
       image_url: "assets/products/katsa-shirt-front.jpg",
@@ -93,19 +99,36 @@
     {
       id: "lt-002",
       name: "Katsa Wide-Leg Statement Pants",
-      price: 1150,
+      price: 850,
       variants: {
-        S: { price: 1150, stock: 10 },
-        M: { price: 1150, stock: 12 },
-        L: { price: 1200, stock: 8 },
-        XL: { price: 1250, stock: 6 },
+        S: { price: 850, stock: 10 },
+        M: { price: 850, stock: 12 },
+        L: { price: 850, stock: 8 },
+        XL: { price: 850, stock: 6 },
       },
-      tag: "Reclaimed Flour Sack",
+      tag: "Reclaimed Flour Sack · Bottom",
       badge: "Bestseller",
       art: "trousers",
       image_url: "assets/products/katsa-pants-front.jpg",
       back_image_url: "assets/products/katsa-pants-back.jpg",
       desc: "Relaxed wide-leg trousers with an easy elastic waistband and aqua pocket trim up front — turning around to reveal bold vintage Wellington Flour Mills katsa graphics across the back.",
+    },
+    {
+      id: "lt-003",
+      name: "Katsa Signature Complete Set",
+      price: 1500,
+      variants: {
+        S: { price: 1500, stock: 8 },
+        M: { price: 1500, stock: 10 },
+        L: { price: 1500, stock: 6 },
+        XL: { price: 1500, stock: 5 },
+      },
+      tag: "Top + Bottom Bundle · Save ₱100",
+      badge: "Value Set",
+      art: "set",
+      image_url: "assets/media/collage.jpg",
+      back_image_url: "",
+      desc: "The complete Leafs & Thread look — includes both the Katsa Upcycled Button-Down Shirt (₱750) and Katsa Wide-Leg Statement Pants (₱850) together for a fixed bundle price of ₱1,500.",
     },
   ];
 
@@ -328,6 +351,7 @@
         : (ART[p.art] || ART.shirt);
 
       const allOut = SIZES.every((s) => getVariant(p, s).stock <= 0);
+      const guideType = p.art === "trousers" || /\b(pants|trousers|bottom)\b/i.test(p.name) ? "bottom" : "top";
 
       return (
         '<article class="product-card" data-id="' + p.id + '">' +
@@ -341,7 +365,14 @@
         '<p class="product-desc">' + escapeHTML(p.desc) + "</p>" +
         '<div class="size-header">' +
         '<p class="size-label" id="size-label-' + p.id + '">Select Size</p>' +
+        '<div class="size-header-meta">' +
+        '<button type="button" class="size-guide-inline-btn" data-open-size-guide="' + guideType + '">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+        '<path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z"/>' +
+        '<path d="m7.5 10.5 2 2"/><path d="m10.5 7.5 2 2"/><path d="m13.5 4.5 2 2"/></svg>' +
+        "<span>Size Guide</span></button>" +
         '<span class="stock-status ' + stockInfo.cls + '" data-stock-status>' + stockInfo.text + "</span>" +
+        "</div>" +
         "</div>" +
         '<div class="size-selector" role="radiogroup" aria-labelledby="size-label-' + p.id + '">' + sizes + "</div>" +
         '<div class="product-footer">' +
@@ -465,6 +496,11 @@
     showToast(name + " removed from cart");
   }
 
+  function setPageScrollLock(locked) {
+    document.documentElement.classList.toggle("no-scroll", locked);
+    document.body.classList.toggle("no-scroll", locked);
+  }
+
   /* ---------- Drawer ---------- */
   function openDrawer() {
     lastFocused = document.activeElement;
@@ -472,7 +508,7 @@
     requestAnimationFrame(() => el.overlay.classList.add("visible"));
     el.cartDrawer.classList.add("open");
     el.cartDrawer.setAttribute("aria-hidden", "false");
-    document.body.classList.add("no-scroll");
+    setPageScrollLock(true);
     el.closeCart.focus();
   }
 
@@ -480,7 +516,7 @@
     el.overlay.classList.remove("visible");
     el.cartDrawer.classList.remove("open");
     el.cartDrawer.setAttribute("aria-hidden", "true");
-    document.body.classList.remove("no-scroll");
+    setPageScrollLock(false);
     setTimeout(() => {
       if (!el.cartDrawer.classList.contains("open")) el.overlay.hidden = true;
     }, 300);
@@ -515,13 +551,13 @@
     });
     updatePaymentUI();
     el.modal.hidden = false;
-    document.body.classList.add("no-scroll");
+    setPageScrollLock(true);
     setTimeout(() => $("#fullName").focus(), 50);
   }
 
   function closeCheckout() {
     el.modal.hidden = true;
-    document.body.classList.remove("no-scroll");
+    setPageScrollLock(false);
     if (lastFocused) lastFocused.focus();
   }
 
@@ -1972,15 +2008,28 @@
       if (e.key !== "Escape") return;
       const qrLightbox = $("#qrLightbox");
       const trackModal = $("#trackModal");
+      const sizeGuideModal = $("#sizeGuideModal");
       if (qrLightbox && !qrLightbox.hidden) {
         qrLightbox.hidden = true;
         if (el.qrCode) el.qrCode.focus();
+      } else if (sizeGuideModal && !sizeGuideModal.hidden) {
+        closeSizeGuide();
       } else if (trackModal && !trackModal.hidden) {
         closeTrackOrder();
       } else if (!el.modal.hidden) closeCheckout();
       else if (el.cartDrawer.classList.contains("open")) closeDrawer();
       else closeMobileNav();
     });
+
+    // Sizing & Fit Guide triggers (delegated so dynamically rendered product cards also work)
+    document.addEventListener("click", (e) => {
+      const trigger = e.target.closest("[data-open-size-guide]");
+      if (!trigger) return;
+      e.preventDefault();
+      openSizeGuide(trigger.getAttribute("data-open-size-guide") || "top");
+    });
+
+    setupSizeGuide();
 
     // Guest Order Tracker
     const openTrackBtn = $("#openTrackOrder");
@@ -2011,13 +2060,239 @@
     if (trackForm) trackForm.addEventListener("submit", handleTrackSubmit);
   }
 
+  /* ---------- Sizing & Fit Guide Modal ---------- */
+  let sgCurrentGarment = "top";
+  let sgCurrentUnit = "in";
+  let sgLastFocused = null;
+
+  function setSizeGuideGarment(garment) {
+    sgCurrentGarment = garment === "bottom" ? "bottom" : "top";
+    const modal = $("#sizeGuideModal");
+    if (!modal) return;
+
+    $$("[data-sg-garment]", modal).forEach((btn) => {
+      const active = btn.dataset.sgGarment === sgCurrentGarment;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+
+    const tableTop = $("#sgTableTop");
+    const tableBottom = $("#sgTableBottom");
+    const diagTop = $("#sgDiagramTop");
+    const diagBottom = $("#sgDiagramBottom");
+    const label = $("#sgMeasureLabel");
+    const input = $("#sgMeasureInput");
+    const result = $("#sgFinderResult");
+
+    if (tableTop) tableTop.toggleAttribute("hidden", sgCurrentGarment !== "top");
+    if (tableBottom) tableBottom.toggleAttribute("hidden", sgCurrentGarment !== "bottom");
+    if (diagTop) diagTop.toggleAttribute("hidden", sgCurrentGarment !== "top");
+    if (diagBottom) diagBottom.toggleAttribute("hidden", sgCurrentGarment !== "bottom");
+    if (label) label.textContent = sgCurrentGarment === "top" ? "Your Chest" : "Your Waist";
+
+    $$(".sg-table tbody tr", modal).forEach((r) => r.classList.remove("is-highlighted"));
+    if (result) {
+      result.textContent = "";
+      result.classList.remove("is-error");
+    }
+    if (input) {
+      input.value = "";
+      input.placeholder =
+        sgCurrentGarment === "top"
+          ? sgCurrentUnit === "in" ? "e.g. 37" : "e.g. 94"
+          : sgCurrentUnit === "in" ? "e.g. 30" : "e.g. 76";
+    }
+  }
+
+  function setSizeGuideUnit(unit) {
+    const nextUnit = unit === "cm" ? "cm" : "in";
+    const prevUnit = sgCurrentUnit;
+    sgCurrentUnit = nextUnit;
+    const modal = $("#sizeGuideModal");
+    if (!modal) return;
+
+    $$("[data-sg-unit]", modal).forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.sgUnit === nextUnit);
+    });
+    $$(".sg-unit-label", modal).forEach((lbl) => {
+      lbl.textContent = nextUnit;
+    });
+    $$(".sg-table td[data-in]", modal).forEach((cell) => {
+      cell.textContent = cell.dataset[nextUnit];
+    });
+
+    const input = $("#sgMeasureInput");
+    if (input) {
+      input.placeholder =
+        sgCurrentGarment === "top"
+          ? nextUnit === "in" ? "e.g. 37" : "e.g. 94"
+          : nextUnit === "in" ? "e.g. 30" : "e.g. 76";
+
+      // Convert any existing typed measurement smoothly instead of discarding it
+      const existing = parseFloat(input.value);
+      if (!Number.isNaN(existing) && existing > 0 && prevUnit !== nextUnit) {
+        const converted = nextUnit === "cm" ? existing * 2.54 : existing / 2.54;
+        input.value = String(Math.round(converted * 2) / 2);
+        recommendSizeGuide();
+      }
+    }
+  }
+
+  function recommendSizeGuide() {
+    const modal = $("#sizeGuideModal");
+    const input = $("#sgMeasureInput");
+    const result = $("#sgFinderResult");
+    if (!modal || !input || !result) return;
+
+    const table = sgCurrentGarment === "top" ? $("#sgTableTop") : $("#sgTableBottom");
+    const rows = table ? $$("tbody tr", table) : [];
+    rows.forEach((r) => r.classList.remove("is-highlighted"));
+    result.classList.remove("is-error");
+
+    const val = parseFloat(input.value);
+    const isIn = sgCurrentUnit === "in";
+    const unit = sgCurrentUnit;
+    const ranges =
+      sgCurrentGarment === "top"
+        ? isIn ? [26, 56] : [66, 142]
+        : isIn ? [22, 48] : [56, 122];
+
+    if (Number.isNaN(val) || val < ranges[0] || val > ranges[1]) {
+      result.classList.add("is-error");
+      result.textContent =
+        "Enter a valid " +
+        (sgCurrentGarment === "top" ? "chest" : "waist") +
+        " measurement (" +
+        ranges[0] +
+        "–" +
+        ranges[1] +
+        " " +
+        unit +
+        ").";
+      return;
+    }
+
+    const minKey = isIn ? "minIn" : "minCm";
+    const maxKey = isIn ? "maxIn" : "maxCm";
+    const firstMin = parseFloat(rows[0].dataset[minKey]);
+    const lastMax = parseFloat(rows[rows.length - 1].dataset[maxKey]);
+
+    if (val < firstMin) {
+      rows[0].classList.add("is-highlighted");
+      result.textContent =
+        sgCurrentGarment === "top"
+          ? "Recommended: Size S (relaxed fit) — below our S range; contact us for custom tailoring."
+          : "Recommended: Size S (26–29 in / 66–73.5 cm elastic waist) — contact us for custom tailoring.";
+      return;
+    }
+
+    if (val > lastMax) {
+      const lastRow = rows[rows.length - 1];
+      lastRow.classList.add("is-highlighted");
+      result.textContent =
+        "Recommended: Size XL is our largest ready-to-wear size — contact us for custom tailoring.";
+      return;
+    }
+
+    let matchedRow = rows[rows.length - 1];
+    for (const row of rows) {
+      const rowMax = parseFloat(row.dataset[maxKey]);
+      if (val <= rowMax) {
+        matchedRow = row;
+        break;
+      }
+    }
+
+    matchedRow.classList.add("is-highlighted");
+    const size = matchedRow.dataset.size;
+
+    if (sgCurrentGarment === "top") {
+      const garmentChest = parseFloat(matchedRow.dataset[isIn ? "garmentIn" : "garmentCm"]);
+      const ease = Math.round((garmentChest - val) * 10) / 10;
+      result.textContent =
+        "Recommended Fit: Size " +
+        size +
+        " (" +
+        garmentChest.toFixed(1) +
+        " " +
+        unit +
+        " garment chest · +" +
+        ease.toFixed(1) +
+        " " +
+        unit +
+        " extra room)";
+    } else {
+      const waistRange = matchedRow.querySelector("td[data-in]").dataset[unit];
+      result.textContent =
+        "Recommended Fit: Size " +
+        size +
+        " (fits " +
+        waistRange +
+        " " +
+        unit +
+        " waist)";
+    }
+  }
+
+  function openSizeGuide(garment) {
+    const modal = $("#sizeGuideModal");
+    if (!modal) return;
+    sgLastFocused = document.activeElement;
+    setSizeGuideGarment(garment || "top");
+    modal.hidden = false;
+    setPageScrollLock(true);
+    const closeBtn = $("#closeSizeGuide");
+    if (closeBtn) setTimeout(() => closeBtn.focus(), 40);
+  }
+
+  function closeSizeGuide() {
+    const modal = $("#sizeGuideModal");
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    setPageScrollLock(false);
+    if (sgLastFocused && typeof sgLastFocused.focus === "function") {
+      sgLastFocused.focus();
+    }
+  }
+
+  function setupSizeGuide() {
+    const modal = $("#sizeGuideModal");
+    if (!modal) return;
+
+    const closeBtn = $("#closeSizeGuide");
+    const findBtn = $("#sgFindBtn");
+    const input = $("#sgMeasureInput");
+
+    if (closeBtn) closeBtn.addEventListener("click", closeSizeGuide);
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) closeSizeGuide();
+    });
+
+    $$("[data-sg-garment]", modal).forEach((btn) => {
+      btn.addEventListener("click", () => setSizeGuideGarment(btn.dataset.sgGarment));
+    });
+    $$("[data-sg-unit]", modal).forEach((btn) => {
+      btn.addEventListener("click", () => setSizeGuideUnit(btn.dataset.sgUnit));
+    });
+
+    if (findBtn) findBtn.addEventListener("click", recommendSizeGuide);
+    if (input) {
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          recommendSizeGuide();
+        }
+      });
+    }
+  }
+
   /* ---------- Guest Order Tracker (No Sign-in Required) ---------- */
   function openTrackOrder(prefillId) {
     const trackModal = $("#trackModal");
     const trackInput = $("#trackInput");
     if (!trackModal) return;
     trackModal.hidden = false;
-    document.body.classList.add("no-scroll");
+    setPageScrollLock(true);
     if (prefillId && trackInput) {
       trackInput.value = prefillId;
       lookupTrackedOrder(prefillId);
@@ -2030,7 +2305,7 @@
     const trackModal = $("#trackModal");
     if (!trackModal) return;
     trackModal.hidden = true;
-    document.body.classList.remove("no-scroll");
+    setPageScrollLock(false);
   }
 
   async function handleTrackSubmit(e) {

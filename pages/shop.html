@@ -49,9 +49,10 @@
       </ul>
 
       <button class="btn-cart" id="cartButton" aria-label="Open cart" aria-controls="cartDrawer">
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M6 7h12l-1.2 12.2a2 2 0 0 1-2 1.8H9.2a2 2 0 0 1-2-1.8L6 7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-          <path d="M9 9V6a3 3 0 0 1 6 0v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <circle cx="8" cy="20" r="1.5"/>
+          <circle cx="19" cy="20" r="1.5"/>
+          <path d="M2.5 3.5h2.7l2.2 10.6a2 2 0 0 0 2 1.6h8.7a2 2 0 0 0 1.9-1.5l1.5-6.7H6.1"/>
         </svg>
         <span>Cart (<span id="cartCount">0</span>)</span>
       </button>
@@ -131,7 +132,7 @@
                 <p>Reclaimed Philippine flour-sack katsa cotton transformed into crisp, everyday streetwear — available as our Signature Button-Down Shirt and Wide-Leg Statement Pants.</p>
                 <div class="showcase-meta">
                   <span class="eco-tag">Upcycled Katsa Cotton</span>
-                  <span class="showcase-price">From ₱890</span>
+                  <span class="showcase-price">From ₱750 · Set ₱1,500</span>
                 </div>
               </div>
             </div>
@@ -147,9 +148,21 @@
           <p class="eyebrow">Shop the Collection</p>
           <h2 class="section-title">KATSA <em>&amp;</em> Essentials</h2>
           <p class="section-lead">Everyday pieces made from rescued fabric, organic linen, and plant-based dyes — priced for real life.</p>
+          <div class="shop-header-actions">
+            <button type="button" class="btn-size-guide-pill" id="openSizeGuideShop" data-open-size-guide="top">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z"/>
+                <path d="m7.5 10.5 2 2"/>
+                <path d="m10.5 7.5 2 2"/>
+                <path d="m13.5 4.5 2 2"/>
+                <path d="m4.5 13.5 2 2"/>
+              </svg>
+              <span>Size Chart &amp; Fit Guide</span>
+            </button>
+          </div>
         </header>
 
-        <div class="product-grid product-grid-two" id="productGrid">
+        <div class="product-grid product-grid-three" id="productGrid">
           <!-- Product cards are rendered by script.js -->
         </div>
       </div>
@@ -426,6 +439,7 @@
 
           <div class="shop-guide-links" aria-label="Shop Guide quick links">
             <a href="#care-guide" class="guide-pill guide-pill-active">Care &amp; Maintenance</a>
+            <button type="button" class="guide-pill" data-open-size-guide="top">Size Chart &amp; Fit Guide</button>
             <a href="#faq-order-return" class="guide-pill" onclick="const d=document.getElementById('faq-order-return'); if(d) d.open=true;">Returns &amp; Exchanges</a>
             <a href="#track" class="guide-pill" onclick="document.getElementById('openTrackOrder')?.click(); return false;">Orders &amp; Shipping</a>
           </div>
@@ -1003,6 +1017,222 @@
     </div>
   </div>
 
+  <!-- ================= SIZE CHART & FIT GUIDE MODAL ================= -->
+  <div class="modal" id="sizeGuideModal" role="dialog" aria-modal="true" aria-labelledby="sizeGuideTitle" hidden>
+    <div class="modal-dialog size-guide-dialog">
+      <button type="button" class="icon-btn modal-close" id="closeSizeGuide" aria-label="Close sizing and fit guide">&times;</button>
+
+      <header class="modal-header size-guide-header">
+        <div>
+          <p class="eyebrow">Tailored for Everyday Movement</p>
+          <h2 id="sizeGuideTitle">Sizing <em>&amp;</em> Fit Guide</h2>
+          <p class="modal-lead">Garment measurements are taken flat. Upcycled <em>katsa</em> offers a structured, breathable drape with minimal stretch — size up if you prefer relaxed layering.</p>
+        </div>
+
+        <div class="sg-toolbar">
+          <div class="sg-seg" role="tablist" aria-label="Garment type">
+            <button type="button" class="sg-seg-btn active" role="tab" aria-selected="true" data-sg-garment="top">Top · Shirt</button>
+            <button type="button" class="sg-seg-btn" role="tab" aria-selected="false" data-sg-garment="bottom">Bottom · Pants</button>
+          </div>
+          <div class="sg-seg" role="group" aria-label="Measurement unit">
+            <button type="button" class="sg-seg-btn active" data-sg-unit="in">Inches (in)</button>
+            <button type="button" class="sg-seg-btn" data-sg-unit="cm">Centimeters (cm)</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="sg-grid">
+        <!-- Left: Measurement Table + Interactive Size Finder -->
+        <div class="sg-card">
+          <div class="sg-table-wrap">
+            <table class="sg-table" id="sgTableTop">
+              <colgroup>
+                <col class="sg-col-size">
+                <col class="sg-col-val">
+                <col class="sg-col-val">
+                <col class="sg-col-val">
+                <col class="sg-col-val">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>Size</th>
+                  <th>Chest (<span class="sg-unit-label">in</span>)</th>
+                  <th>Shoulder (<span class="sg-unit-label">in</span>)</th>
+                  <th>Length (<span class="sg-unit-label">in</span>)</th>
+                  <th>Sleeve (<span class="sg-unit-label">in</span>)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr data-size="S" data-garment-in="38.0" data-garment-cm="96.5" data-min-in="34.0" data-max-in="36.5" data-min-cm="86.5" data-max-cm="92.5">
+                  <td><span class="sg-size-badge">S</span></td>
+                  <td data-in="38.0" data-cm="96.5">38.0</td>
+                  <td data-in="16.5" data-cm="42.0">16.5</td>
+                  <td data-in="26.0" data-cm="66.0">26.0</td>
+                  <td data-in="8.5" data-cm="21.5">8.5</td>
+                </tr>
+                <tr data-size="M" data-garment-in="40.0" data-garment-cm="101.5" data-min-in="36.5" data-max-in="38.5" data-min-cm="92.5" data-max-cm="98.0">
+                  <td><span class="sg-size-badge">M</span></td>
+                  <td data-in="40.0" data-cm="101.5">40.0</td>
+                  <td data-in="17.5" data-cm="44.5">17.5</td>
+                  <td data-in="27.0" data-cm="68.5">27.0</td>
+                  <td data-in="9.0" data-cm="23.0">9.0</td>
+                </tr>
+                <tr data-size="L" data-garment-in="42.0" data-garment-cm="106.5" data-min-in="38.5" data-max-in="40.5" data-min-cm="98.0" data-max-cm="103.0">
+                  <td><span class="sg-size-badge">L</span></td>
+                  <td data-in="42.0" data-cm="106.5">42.0</td>
+                  <td data-in="18.5" data-cm="47.0">18.5</td>
+                  <td data-in="28.0" data-cm="71.0">28.0</td>
+                  <td data-in="9.5" data-cm="24.0">9.5</td>
+                </tr>
+                <tr data-size="XL" data-garment-in="44.0" data-garment-cm="112.0" data-min-in="40.5" data-max-in="42.5" data-min-cm="103.0" data-max-cm="108.0">
+                  <td><span class="sg-size-badge">XL</span></td>
+                  <td data-in="44.0" data-cm="112.0">44.0</td>
+                  <td data-in="19.5" data-cm="49.5">19.5</td>
+                  <td data-in="29.0" data-cm="73.5">29.0</td>
+                  <td data-in="10.0" data-cm="25.5">10.0</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <table class="sg-table" id="sgTableBottom" hidden>
+              <colgroup>
+                <col class="sg-col-size">
+                <col class="sg-col-val">
+                <col class="sg-col-val">
+                <col class="sg-col-val">
+                <col class="sg-col-val">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>Size</th>
+                  <th>Waist (<span class="sg-unit-label">in</span>)</th>
+                  <th>Hip (<span class="sg-unit-label">in</span>)</th>
+                  <th>Outseam (<span class="sg-unit-label">in</span>)</th>
+                  <th>Hem (<span class="sg-unit-label">in</span>)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr data-size="S" data-min-in="26.0" data-max-in="29.0" data-min-cm="66.0" data-max-cm="73.5">
+                  <td><span class="sg-size-badge">S</span></td>
+                  <td data-in="26–29" data-cm="66.0–73.5">26–29</td>
+                  <td data-in="39.0" data-cm="99.0">39.0</td>
+                  <td data-in="38.5" data-cm="98.0">38.5</td>
+                  <td data-in="18.5" data-cm="47.0">18.5</td>
+                </tr>
+                <tr data-size="M" data-min-in="29.0" data-max-in="32.0" data-min-cm="73.5" data-max-cm="81.5">
+                  <td><span class="sg-size-badge">M</span></td>
+                  <td data-in="29–32" data-cm="73.5–81.5">29–32</td>
+                  <td data-in="41.5" data-cm="105.5">41.5</td>
+                  <td data-in="39.5" data-cm="100.5">39.5</td>
+                  <td data-in="19.5" data-cm="49.5">19.5</td>
+                </tr>
+                <tr data-size="L" data-min-in="32.0" data-max-in="35.0" data-min-cm="81.5" data-max-cm="89.0">
+                  <td><span class="sg-size-badge">L</span></td>
+                  <td data-in="32–35" data-cm="81.5–89.0">32–35</td>
+                  <td data-in="44.0" data-cm="112.0">44.0</td>
+                  <td data-in="40.5" data-cm="103.0">40.5</td>
+                  <td data-in="20.5" data-cm="52.0">20.5</td>
+                </tr>
+                <tr data-size="XL" data-min-in="35.0" data-max-in="38.0" data-min-cm="89.0" data-max-cm="96.5">
+                  <td><span class="sg-size-badge">XL</span></td>
+                  <td data-in="35–38" data-cm="89.0–96.5">35–38</td>
+                  <td data-in="46.5" data-cm="118.0">46.5</td>
+                  <td data-in="41.5" data-cm="105.5">41.5</td>
+                  <td data-in="21.5" data-cm="54.5">21.5</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="sg-finder">
+            <div class="sg-finder-controls">
+              <label for="sgMeasureInput"><span id="sgMeasureLabel">Your Chest</span> (<span class="sg-unit-label">in</span>):</label>
+              <input type="number" id="sgMeasureInput" step="0.5" min="15" max="160" placeholder="e.g. 37" inputmode="decimal">
+              <button type="button" class="btn btn-primary btn-sm sg-finder-btn" id="sgFindBtn">Find My Size</button>
+            </div>
+            <p class="sg-finder-result" id="sgFinderResult" aria-live="polite"></p>
+          </div>
+        </div>
+
+        <!-- Right: Flat-Lay Diagram & Fit Tips -->
+        <div class="sg-card sg-diagram-card">
+          <p class="eyebrow">How We Measure</p>
+
+          <!-- Shirt Flat-Lay Diagram -->
+          <div class="sg-diagram-panel" id="sgDiagramTop">
+            <svg class="sg-diagram-svg" viewBox="0 0 280 236" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Shirt flat-lay measurement diagram showing shoulder, chest, sleeve, and length lines">
+              <path d="M96 42 L116 32 Q140 46 164 32 L184 42 L238 74 L218 110 L194 98 L194 214 L86 214 L86 98 L62 110 L42 74 Z" class="sg-svg-fill sg-svg-stroke" stroke-width="2" stroke-linejoin="round"/>
+              <path d="M116 32 L140 58 L164 32" class="sg-svg-stroke" stroke-width="1.6" stroke-linejoin="round"/>
+              <line x1="140" y1="58" x2="140" y2="214" class="sg-svg-stroke-soft" stroke-width="1.2" stroke-dasharray="3 3"/>
+              <!-- Shoulder -->
+              <line x1="96" y1="28" x2="184" y2="28" class="sg-svg-accent" stroke-width="2" stroke-dasharray="4 3"/>
+              <rect x="108" y="8" width="64" height="17" rx="4" class="sg-svg-pill"/>
+              <text x="140" y="20" text-anchor="middle" class="sg-svg-text">SHOULDER</text>
+              <!-- Chest -->
+              <line x1="86" y1="112" x2="194" y2="112" class="sg-svg-stroke" stroke-width="1.8" stroke-dasharray="4 3"/>
+              <rect x="114" y="103" width="52" height="18" rx="4" class="sg-svg-pill"/>
+              <text x="140" y="115" text-anchor="middle" class="sg-svg-text">CHEST</text>
+              <!-- Length -->
+              <line x1="168" y1="42" x2="168" y2="214" class="sg-svg-accent" stroke-width="1.8" stroke-dasharray="4 3"/>
+              <rect x="143" y="152" width="50" height="18" rx="4" class="sg-svg-pill"/>
+              <text x="168" y="164" text-anchor="middle" class="sg-svg-text">LENGTH</text>
+              <!-- Sleeve -->
+              <line x1="42" y1="64" x2="90" y2="36" class="sg-svg-stroke" stroke-width="1.8"/>
+              <rect x="16" y="34" width="48" height="18" rx="4" class="sg-svg-pill"/>
+              <text x="40" y="46" text-anchor="middle" class="sg-svg-text">SLEEVE</text>
+            </svg>
+
+            <ul class="sg-tips-list">
+              <li><strong>Compare Flat:</strong> Measure a favorite button-down laid flat and double the pit-to-pit width for chest circumference.</li>
+              <li><strong>Pre-Washed Katsa:</strong> Every batch is sanitized and pre-shrunk prior to cutting so your fit stays consistent after washing.</li>
+              <li><strong>Ordering the Set?</strong> Switch to <em>Bottom · Pants</em> to verify your waist size — note any mixed top/bottom sizes at checkout.</li>
+            </ul>
+          </div>
+
+          <!-- Pants Flat-Lay Diagram -->
+          <div class="sg-diagram-panel" id="sgDiagramBottom" hidden>
+            <svg class="sg-diagram-svg" viewBox="0 0 280 236" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Wide-leg pants flat-lay measurement diagram showing waist, hip, outseam length, and hem circumference">
+              <!-- Pants silhouette (wide-leg relaxed trousers) -->
+              <path d="M88 34 H192 L208 202 H152 L140 108 L128 202 H72 Z" class="sg-svg-fill sg-svg-stroke" stroke-width="2" stroke-linejoin="round"/>
+              <!-- Elastic waistband + subtle gather stitches -->
+              <rect x="88" y="34" width="104" height="14" class="sg-svg-stroke" stroke-width="1.5" fill="none"/>
+              <line x1="106" y1="34" x2="106" y2="48" class="sg-svg-stroke-soft" stroke-width="1.1"/>
+              <line x1="124" y1="34" x2="124" y2="48" class="sg-svg-stroke-soft" stroke-width="1.1"/>
+              <line x1="140" y1="34" x2="140" y2="48" class="sg-svg-stroke-soft" stroke-width="1.1"/>
+              <line x1="156" y1="34" x2="156" y2="48" class="sg-svg-stroke-soft" stroke-width="1.1"/>
+              <line x1="174" y1="34" x2="174" y2="48" class="sg-svg-stroke-soft" stroke-width="1.1"/>
+              <!-- Side pocket accents -->
+              <path d="M88 52 C100 54 105 64 104 76" class="sg-svg-stroke-soft" stroke-width="1.4" fill="none"/>
+              <path d="M192 52 C180 54 175 64 176 76" class="sg-svg-stroke-soft" stroke-width="1.4" fill="none"/>
+              <!-- Waist line -->
+              <line x1="88" y1="24" x2="192" y2="24" class="sg-svg-accent" stroke-width="2" stroke-dasharray="4 3"/>
+              <rect x="115" y="4" width="50" height="17" rx="4" class="sg-svg-pill"/>
+              <text x="140" y="16" text-anchor="middle" class="sg-svg-text">WAIST</text>
+              <!-- Hip line -->
+              <line x1="82" y1="88" x2="198" y2="88" class="sg-svg-stroke" stroke-width="1.8" stroke-dasharray="4 3"/>
+              <rect x="120" y="79" width="40" height="18" rx="4" class="sg-svg-pill"/>
+              <text x="140" y="91" text-anchor="middle" class="sg-svg-text">HIP</text>
+              <!-- Outseam line -->
+              <line x1="214" y1="34" x2="226" y2="202" class="sg-svg-accent" stroke-width="1.8" stroke-dasharray="4 3"/>
+              <rect x="194" y="112" width="60" height="18" rx="4" class="sg-svg-pill"/>
+              <text x="224" y="124" text-anchor="middle" class="sg-svg-text">OUTSEAM</text>
+              <!-- Hem width line -->
+              <line x1="72" y1="212" x2="128" y2="212" class="sg-svg-stroke" stroke-width="1.8"/>
+              <rect x="76" y="216" width="48" height="17" rx="4" class="sg-svg-pill"/>
+              <text x="100" y="228" text-anchor="middle" class="sg-svg-text">HEM</text>
+            </svg>
+
+            <ul class="sg-tips-list">
+              <li><strong>Elastic Waistband:</strong> Waist figures show relaxed-to-comfortably-stretched circumference. Measure where you normally wear trousers.</li>
+              <li><strong>Wide-Leg Drape:</strong> Cut with generous hip and hem room for breathable everyday movement without clinging.</li>
+              <li><strong>Between Sizes?</strong> Choose the smaller size for a snug waist or size up for a looser, mid-rise relaxed drape.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= TRACK ORDER MODAL (NO LOGIN) ================= -->
   <div class="modal" id="trackModal" role="dialog" aria-modal="true" aria-labelledby="trackModalTitle" hidden>
     <div class="modal-dialog track-dialog">
@@ -1011,7 +1241,7 @@
       <header class="modal-header">
         <p class="eyebrow">Guest Order Tracker</p>
         <h2 id="trackModalTitle">Track Your <em>Order</em></h2>
-        <p class="modal-lead">No sign-in needed — enter your Tracking ID (e.g. <strong>LT-12345</strong>) to check your payment &amp; delivery status.</p>
+        <p class="modal-lead">No sign-in needed. Enter your Tracking ID (e.g. <strong>LT-12345</strong>) to check your payment &amp; delivery status.</p>
       </header>
 
       <form class="track-form" id="trackForm" novalidate>

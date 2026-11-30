@@ -46,22 +46,32 @@ if (!is_array($data)) {
 $CATALOGUE = [
     'lt-001' => [
         'name'     => 'Katsa Upcycled Button-Down Shirt',
-        'price'    => 890.0,
+        'price'    => 750.0,
         'variants' => [
-            'S'  => ['price' => 890.0, 'stock' => 10],
-            'M'  => ['price' => 890.0, 'stock' => 12],
-            'L'  => ['price' => 940.0, 'stock' => 8],
-            'XL' => ['price' => 990.0, 'stock' => 6],
+            'S'  => ['price' => 750.0, 'stock' => 10],
+            'M'  => ['price' => 750.0, 'stock' => 12],
+            'L'  => ['price' => 750.0, 'stock' => 8],
+            'XL' => ['price' => 750.0, 'stock' => 6],
         ],
     ],
     'lt-002' => [
         'name'     => 'Katsa Wide-Leg Statement Pants',
-        'price'    => 1150.0,
+        'price'    => 850.0,
         'variants' => [
-            'S'  => ['price' => 1150.0, 'stock' => 10],
-            'M'  => ['price' => 1150.0, 'stock' => 12],
-            'L'  => ['price' => 1200.0, 'stock' => 8],
-            'XL' => ['price' => 1250.0, 'stock' => 6],
+            'S'  => ['price' => 850.0, 'stock' => 10],
+            'M'  => ['price' => 850.0, 'stock' => 12],
+            'L'  => ['price' => 850.0, 'stock' => 8],
+            'XL' => ['price' => 850.0, 'stock' => 6],
+        ],
+    ],
+    'lt-003' => [
+        'name'     => 'Katsa Signature Complete Set',
+        'price'    => 1500.0,
+        'variants' => [
+            'S'  => ['price' => 1500.0, 'stock' => 8],
+            'M'  => ['price' => 1500.0, 'stock' => 10],
+            'L'  => ['price' => 1500.0, 'stock' => 6],
+            'XL' => ['price' => 1500.0, 'stock' => 5],
         ],
     ],
 ];

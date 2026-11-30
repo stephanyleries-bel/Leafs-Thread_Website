@@ -39,6 +39,7 @@ $ART_OPTIONS = [
     'jacket'   => 'Utility Jacket',
     'shirt'    => 'Organic Linen Shirt',
     'trousers' => 'Relaxed Trousers',
+    'set'      => 'Complete Outfit Set',
     'tote'     => 'Katsa Tote Bag',
     'skirt'    => 'Wrap Midi Skirt',
     'hat'      => 'Patchwork Bucket Hat',
@@ -219,6 +220,108 @@ try {
                     ]);
 
                     $flashSuccess = 'Added "' . $name . '" (' . $sku . ') to the live storefront catalog!';
+                }
+            }
+        } elseif ($action === 'update_product') {
+            $productId = (int)($_POST['product_id'] ?? 0);
+            $name      = trim((string)($_POST['name'] ?? ''));
+            $tag       = trim((string)($_POST['tag'] ?? ''));
+            $badge     = trim((string)($_POST['badge'] ?? ''));
+            $art       = (string)($_POST['art'] ?? 'shirt');
+            $desc      = trim((string)($_POST['description'] ?? ''));
+            $removeBack = !empty($_POST['remove_back_image']);
+
+            if (!array_key_exists($art, $ART_OPTIONS)) {
+                $art = 'shirt';
+            }
+
+            $rawPrices = is_array($_POST['size_price'] ?? null) ? $_POST['size_price'] : [];
+            $rawStocks = is_array($_POST['size_stock'] ?? null) ? $_POST['size_stock'] : [];
+            $variants  = [];
+            $variantErr = '';
+
+            foreach (['S', 'M', 'L', 'XL'] as $sz) {
+                $szPrice = isset($rawPrices[$sz]) && is_numeric($rawPrices[$sz]) ? round((float)$rawPrices[$sz], 2) : 0.0;
+                $szStock = isset($rawStocks[$sz]) && is_numeric($rawStocks[$sz]) ? (int)$rawStocks[$sz] : -1;
+                if ($szPrice <= 0 || $szPrice > 999999) {
+                    $variantErr = 'Please enter a valid price (₱) for size ' . $sz . '.';
+                    break;
+                }
+                if ($szStock < 0 || $szStock > 99999) {
+                    $variantErr = 'Please enter a valid stock count (0 or more) for size ' . $sz . '.';
+                    break;
+                }
+                $variants[$sz] = ['price' => $szPrice, 'stock' => $szStock];
+            }
+
+            if ($productId <= 0) {
+                $flashError = 'Invalid product selected.';
+            } elseif (mb_strlen($name) < 2) {
+                $flashError = 'Product name must be at least 2 characters.';
+            } elseif ($variantErr !== '') {
+                $flashError = $variantErr;
+            } elseif ($tag === '') {
+                $flashError = 'Please enter an eco-fabric tag (e.g. Upcycled Katsa).';
+            } elseif (mb_strlen($desc) < 10) {
+                $flashError = 'Please enter a short description (at least 10 characters).';
+            } else {
+                $curStmt = $pdo->prepare('SELECT id, sku, image_url, back_image_url FROM products WHERE id = :id LIMIT 1');
+                $curStmt->execute([':id' => $productId]);
+                $curProd = $curStmt->fetch();
+
+                if (!$curProd) {
+                    $flashError = 'Product not found.';
+                } else {
+                    $sku = (string)$curProd['sku'];
+                    $uploadError = null;
+                    $newFront = isset($_FILES['image'])
+                        ? save_product_image($_FILES['image'], $sku . '-front', $uploadError)
+                        : null;
+                    $newBack = ($uploadError === null && isset($_FILES['back_image']))
+                        ? save_product_image($_FILES['back_image'], $sku . '-back', $uploadError)
+                        : null;
+
+                    if ($uploadError !== null) {
+                        $flashError = $uploadError;
+                    } else {
+                        $finalFront = $newFront !== null ? $newFront : (string)($curProd['image_url'] ?? '');
+                        if ($newBack !== null) {
+                            $finalBack = $newBack;
+                        } elseif ($removeBack) {
+                            $finalBack = '';
+                        } else {
+                            $finalBack = (string)($curProd['back_image_url'] ?? '');
+                        }
+
+                        $minPrice = min(array_column($variants, 'price'));
+                        $upd = $pdo->prepare(
+                            'UPDATE products
+                             SET name = :name,
+                                 price = :price,
+                                 variants_json = :variants_json,
+                                 tag = :tag,
+                                 badge = :badge,
+                                 art = :art,
+                                 image_url = :image_url,
+                                 back_image_url = :back_image_url,
+                                 description = :description
+                             WHERE id = :id'
+                        );
+                        $upd->execute([
+                            ':name'           => mb_substr($name, 0, 180),
+                            ':price'          => number_format($minPrice, 2, '.', ''),
+                            ':variants_json'  => json_encode($variants),
+                            ':tag'            => mb_substr($tag, 0, 80),
+                            ':badge'          => mb_substr($badge, 0, 40),
+                            ':art'            => $art,
+                            ':image_url'      => $finalFront,
+                            ':back_image_url' => $finalBack,
+                            ':description'    => mb_substr($desc, 0, 1000),
+                            ':id'             => $productId,
+                        ]);
+
+                        $flashSuccess = 'Updated "' . $name . '" (' . $sku . ') on the live storefront.';
+                    }
                 }
             }
         } elseif ($action === 'update_variants') {
@@ -1073,12 +1176,85 @@ if ($adminInitials === '') {
                               </span>
                             <?php endforeach; ?>
                           </div>
-                          <details class="variant-editor">
-                            <summary>Edit stock &amp; prices</summary>
-                            <form method="POST" action="admin.php#products" class="variant-edit-form" data-confirm-title="Save Changes?" data-confirm="Save updated per-size prices and stock for <?= h((string)$p['name']) ?>?" data-confirm-ok="Save Changes">
-                              <input type="hidden" name="action" value="update_variants">
+                        </td>
+                        <td data-label="Price"><strong><?= h($priceLabel) ?></strong></td>
+                        <td data-label="Action" class="cell-full">
+                          <div class="action-inline voucher-actions product-actions">
+                            <button type="button" class="btn-edit-link" data-toggle-product-edit="<?= (int)$p['id'] ?>">Edit</button>
+                            <form method="POST" action="admin.php#products" data-confirm-title="Delete Product?" data-confirm="Remove <?= h((string)$p['name']) ?> from the live storefront? This cannot be undone." data-confirm-ok="Yes, Delete" data-confirm-variant="danger">
+                              <input type="hidden" name="action" value="delete_product">
                               <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
                               <input type="hidden" name="product_id" value="<?= (int)$p['id'] ?>">
+                              <button type="submit" class="btn-danger-link">Delete</button>
+                            </form>
+                          </div>
+                        </td>
+                      </tr>
+                      <tr class="voucher-edit-row product-edit-row" id="productEditRow-<?= (int)$p['id'] ?>" hidden>
+                        <td colspan="4" class="cell-full voucher-edit-cell">
+                          <form method="POST" action="admin.php#products" enctype="multipart/form-data" class="admin-form voucher-edit-form" data-product-edit-form>
+                            <input type="hidden" name="action" value="update_product">
+                            <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                            <input type="hidden" name="product_id" value="<?= (int)$p['id'] ?>">
+
+                            <div class="voucher-edit-header">
+                              <strong>Edit Product: <code><?= h((string)$p['sku']) ?></code></strong>
+                              <span class="table-sub">Updates go live immediately on the storefront</span>
+                            </div>
+
+                            <div class="admin-form-row">
+                              <div class="form-group">
+                                <label>Product Name <span class="req">*</span></label>
+                                <input type="text" name="name" value="<?= h((string)$p['name']) ?>" maxlength="180" required data-prod-name-input>
+                              </div>
+                              <div class="form-group">
+                                <label>Eco-Fabric Tag <span class="req">*</span></label>
+                                <input type="text" name="tag" value="<?= h((string)$p['tag']) ?>" maxlength="80" required>
+                              </div>
+                            </div>
+
+                            <div class="admin-form-row">
+                              <div class="form-group">
+                                <label>Badge <span class="optional">(optional)</span></label>
+                                <input type="text" name="badge" value="<?= h((string)($p['badge'] ?? '')) ?>" maxlength="40" placeholder="e.g. Signature, Bestseller, Value Set">
+                              </div>
+                              <div class="form-group">
+                                <label>Category / Fallback Art</label>
+                                <select name="art" class="form-select">
+                                  <?php foreach ($ART_OPTIONS as $artKey => $artLabel): ?>
+                                    <option value="<?= h($artKey) ?>"<?= ((string)$p['art'] === $artKey) ? ' selected' : '' ?>><?= h($artLabel) ?></option>
+                                  <?php endforeach; ?>
+                                </select>
+                              </div>
+                            </div>
+
+                            <div class="form-group">
+                              <label>Description <span class="req">*</span></label>
+                              <textarea name="description" rows="3" maxlength="1000" required><?= h((string)$p['description']) ?></textarea>
+                            </div>
+
+                            <div class="admin-form-row">
+                              <div class="form-group">
+                                <label>Replace Front Photo <span class="optional">(optional)</span></label>
+                                <input type="file" name="image" class="form-file" accept="image/jpeg,image/png,image/webp">
+                                <small class="field-hint">Leave blank to keep the current front photo.</small>
+                              </div>
+                              <div class="form-group">
+                                <label>Replace Back Photo <span class="optional">(optional)</span></label>
+                                <input type="file" name="back_image" class="form-file" accept="image/jpeg,image/png,image/webp">
+                                <?php if (!empty($p['back_image_url'])): ?>
+                                  <label class="checkbox-inline" style="margin-top:0.35rem;">
+                                    <input type="checkbox" name="remove_back_image" value="1">
+                                    <span>Remove current back photo</span>
+                                  </label>
+                                <?php else: ?>
+                                  <small class="field-hint">Optional second view for the product card.</small>
+                                <?php endif; ?>
+                              </div>
+                            </div>
+
+                            <div class="form-group">
+                              <label>Per-Size Prices &amp; Stock <span class="req">*</span></label>
                               <div class="variant-grid variant-grid-compact">
                                 <div class="variant-grid-head">
                                   <span>Size</span>
@@ -1093,17 +1269,12 @@ if ($adminInitials === '') {
                                   </div>
                                 <?php endforeach; ?>
                               </div>
-                              <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
-                            </form>
-                          </details>
-                        </td>
-                        <td data-label="Price"><strong><?= h($priceLabel) ?></strong></td>
-                        <td data-label="Action">
-                          <form method="POST" action="admin.php#products" data-confirm-title="Delete Product?" data-confirm="Remove <?= h((string)$p['name']) ?> from the live storefront? This cannot be undone." data-confirm-ok="Yes, Delete" data-confirm-variant="danger">
-                            <input type="hidden" name="action" value="delete_product">
-                            <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
-                            <input type="hidden" name="product_id" value="<?= (int)$p['id'] ?>">
-                            <button type="submit" class="btn-danger-link">Delete</button>
+                            </div>
+
+                            <div class="action-inline">
+                              <button type="submit" class="btn btn-primary btn-sm">Save Product Changes</button>
+                              <button type="button" class="btn btn-outline btn-sm" data-cancel-product-edit="<?= (int)$p['id'] ?>">Cancel</button>
+                            </div>
                           </form>
                         </td>
                       </tr>
@@ -1503,7 +1674,7 @@ if ($adminInitials === '') {
             <p class="empty-note">No customer orders have been placed yet.</p>
           <?php else: ?>
             <div class="table-wrap">
-              <table class="admin-table">
+              <table class="admin-table orders-table">
                 <thead>
                   <tr>
                     <th>Tracking ID</th>
@@ -1511,7 +1682,8 @@ if ($adminInitials === '') {
                     <th>Items</th>
                     <th>Payment</th>
                     <th>Total</th>
-                    <th>Status &amp; Action</th>
+                    <th>Status</th>
+                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1587,55 +1759,60 @@ if ($adminInitials === '') {
                           </div>
                         <?php endif; ?>
                       </td>
-                      <td data-label="Status" class="cell-full">
+                      <td data-label="Status">
                         <span class="status-pill <?= h($sInfo['cls']) ?>"><?= h($sInfo['label']) ?></span>
                         <?php if (!empty($o['status_note'])): ?>
                           <div class="table-sub" style="margin-top:0.25rem;"><?= h((string)$o['status_note']) ?></div>
                         <?php endif; ?>
-
-                        <div class="action-inline" style="margin-top:0.45rem;">
-                          <?php if ($ordStatus === 'pending_verification'): ?>
-                            <form method="POST" action="admin.php#orders" data-confirm-title="Accept Payment?" data-confirm="Accept payment for order #<?= h((string)$o['tracking_id']) ?>? This will mark it as Payment Verified and ready for shipping." data-confirm-ok="Accept Payment">
-                              <input type="hidden" name="action" value="update_order_status">
-                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
-                              <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
-                              <input type="hidden" name="new_status" value="confirmed">
-                              <button type="submit" class="btn-approve">Accept Payment</button>
-                            </form>
-                            <form method="POST" action="admin.php#orders" data-confirm-title="Reject Payment?" data-confirm="Reject payment for order #<?= h((string)$o['tracking_id']) ?>? Item stock will be restored to inventory." data-confirm-ok="Reject Order" data-confirm-variant="danger" data-confirm-prompt="true" data-confirm-prompt-label="Reason (shown to customer on Track Order)" data-confirm-prompt-default="Payment reference number did not match our records.">
-                              <input type="hidden" name="action" value="update_order_status">
-                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
-                              <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
-                              <input type="hidden" name="new_status" value="rejected">
-                              <input type="hidden" name="status_note" value="">
-                              <button type="submit" class="btn-reject">Reject</button>
-                            </form>
-                          <?php elseif ($ordStatus === 'confirmed'): ?>
-                            <form method="POST" action="admin.php#orders" data-confirm-title="Mark as Shipped?" data-confirm="Mark order #<?= h((string)$o['tracking_id']) ?> as Shipped? Customers will see it on Track Order." data-confirm-ok="Mark Shipped">
-                              <input type="hidden" name="action" value="update_order_status">
-                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
-                              <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
-                              <input type="hidden" name="new_status" value="shipped">
-                              <button type="submit" class="btn-approve">Mark Shipped</button>
-                            </form>
-                            <form method="POST" action="admin.php#orders" data-confirm-title="Cancel Order?" data-confirm="Cancel order #<?= h((string)$o['tracking_id']) ?>? Item stock will be restored to inventory." data-confirm-ok="Cancel Order" data-confirm-variant="danger" data-confirm-prompt="true" data-confirm-prompt-label="Reason (shown to customer on Track Order)" data-confirm-prompt-default="Order cancelled by store.">
-                              <input type="hidden" name="action" value="update_order_status">
-                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
-                              <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
-                              <input type="hidden" name="new_status" value="rejected">
-                              <input type="hidden" name="status_note" value="">
-                              <button type="submit" class="btn-reject">Cancel</button>
-                            </form>
-                          <?php elseif ($ordStatus === 'shipped'): ?>
-                            <form method="POST" action="admin.php#orders" data-confirm-title="Mark as Delivered?" data-confirm="Mark order #<?= h((string)$o['tracking_id']) ?> as Delivered?" data-confirm-ok="Mark Delivered">
-                              <input type="hidden" name="action" value="update_order_status">
-                              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
-                              <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
-                              <input type="hidden" name="new_status" value="delivered">
-                              <button type="submit" class="btn-approve">Mark Delivered</button>
-                            </form>
-                          <?php endif; ?>
-                        </div>
+                      </td>
+                      <td data-label="Action" class="cell-full">
+                        <?php if (in_array($ordStatus, ['pending_verification', 'confirmed', 'shipped'], true)): ?>
+                          <div class="action-inline order-actions">
+                            <?php if ($ordStatus === 'pending_verification'): ?>
+                              <form method="POST" action="admin.php#orders" data-confirm-title="Accept Payment?" data-confirm="Accept payment for order #<?= h((string)$o['tracking_id']) ?>? This will mark it as Payment Verified and ready for shipping." data-confirm-ok="Accept Payment">
+                                <input type="hidden" name="action" value="update_order_status">
+                                <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                                <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
+                                <input type="hidden" name="new_status" value="confirmed">
+                                <button type="submit" class="btn-approve">Accept Payment</button>
+                              </form>
+                              <form method="POST" action="admin.php#orders" data-confirm-title="Reject Payment?" data-confirm="Reject payment for order #<?= h((string)$o['tracking_id']) ?>? Item stock will be restored to inventory." data-confirm-ok="Reject Order" data-confirm-variant="danger" data-confirm-prompt="true" data-confirm-prompt-label="Reason (shown to customer on Track Order)" data-confirm-prompt-default="Payment reference number did not match our records.">
+                                <input type="hidden" name="action" value="update_order_status">
+                                <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                                <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
+                                <input type="hidden" name="new_status" value="rejected">
+                                <input type="hidden" name="status_note" value="">
+                                <button type="submit" class="btn-reject">Reject</button>
+                              </form>
+                            <?php elseif ($ordStatus === 'confirmed'): ?>
+                              <form method="POST" action="admin.php#orders" data-confirm-title="Mark as Shipped?" data-confirm="Mark order #<?= h((string)$o['tracking_id']) ?> as Shipped? Customers will see it on Track Order." data-confirm-ok="Mark Shipped">
+                                <input type="hidden" name="action" value="update_order_status">
+                                <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                                <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
+                                <input type="hidden" name="new_status" value="shipped">
+                                <button type="submit" class="btn-approve">Mark Shipped</button>
+                              </form>
+                              <form method="POST" action="admin.php#orders" data-confirm-title="Cancel Order?" data-confirm="Cancel order #<?= h((string)$o['tracking_id']) ?>? Item stock will be restored to inventory." data-confirm-ok="Cancel Order" data-confirm-variant="danger" data-confirm-prompt="true" data-confirm-prompt-label="Reason (shown to customer on Track Order)" data-confirm-prompt-default="Order cancelled by store.">
+                                <input type="hidden" name="action" value="update_order_status">
+                                <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                                <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
+                                <input type="hidden" name="new_status" value="rejected">
+                                <input type="hidden" name="status_note" value="">
+                                <button type="submit" class="btn-reject">Cancel</button>
+                              </form>
+                            <?php elseif ($ordStatus === 'shipped'): ?>
+                              <form method="POST" action="admin.php#orders" data-confirm-title="Mark as Delivered?" data-confirm="Mark order #<?= h((string)$o['tracking_id']) ?> as Delivered?" data-confirm-ok="Mark Delivered">
+                                <input type="hidden" name="action" value="update_order_status">
+                                <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                                <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
+                                <input type="hidden" name="new_status" value="delivered">
+                                <button type="submit" class="btn-approve">Mark Delivered</button>
+                              </form>
+                            <?php endif; ?>
+                          </div>
+                        <?php else: ?>
+                          <span class="table-sub">No actions</span>
+                        <?php endif; ?>
                       </td>
                     </tr>
                   <?php endforeach; ?>
@@ -1940,6 +2117,63 @@ if ($adminInitials === '') {
           shipForm.submit();
         });
       }
+
+      // Inline Edit Product toggles & confirmation summary
+      document.querySelectorAll('[data-toggle-product-edit]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const id = btn.getAttribute('data-toggle-product-edit');
+          const row = document.getElementById('productEditRow-' + id);
+          if (!row) return;
+          const willShow = row.hidden;
+          document.querySelectorAll('.product-edit-row').forEach(function (r) { r.hidden = true; });
+          row.hidden = !willShow;
+          if (willShow) {
+            const nameEl = row.querySelector('[data-prod-name-input]');
+            if (nameEl) nameEl.focus();
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-cancel-product-edit]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const id = btn.getAttribute('data-cancel-product-edit');
+          const row = document.getElementById('productEditRow-' + id);
+          if (row) row.hidden = true;
+        });
+      });
+
+      document.querySelectorAll('[data-product-edit-form]').forEach(function (form) {
+        form.addEventListener('submit', async function (e) {
+          if (form.dataset.confirmed === 'true') return;
+          e.preventDefault();
+          if (!form.reportValidity()) return;
+          const fd = new FormData(form);
+          const pName = String(fd.get('name') || '').trim();
+          const pTag = String(fd.get('tag') || '').trim();
+          const pBadge = String(fd.get('badge') || '').trim();
+          const sizeLines = ['S', 'M', 'L', 'XL'].map(function (sz) {
+            const pr = Number(fd.get('size_price[' + sz + ']') || 0);
+            const st = Number(fd.get('size_stock[' + sz + ']') || 0);
+            return sz + ': ₱' + pr.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' (' + st + ' in stock)';
+          });
+          const summary = [
+            'Product: ' + pName,
+            'Eco-Fabric Tag: ' + pTag,
+            pBadge ? 'Badge: ' + pBadge : null,
+            'Sizes & Stock:',
+            '  ' + sizeLines.join('\n  '),
+          ].filter(Boolean).join('\n');
+
+          const ok = await window.ltConfirm({
+            title: 'Save Product Changes?',
+            message: 'Are you sure you want to update this product on the live storefront?\n\n' + summary,
+            confirmText: 'Yes, Save Changes',
+          });
+          if (!ok) return;
+          form.dataset.confirmed = 'true';
+          form.submit();
+        });
+      });
 
       // Summary confirmation popup when publishing a new product
       const addProdForm = document.getElementById('addProductForm');

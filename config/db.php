@@ -327,24 +327,30 @@ function ensure_portal_tables(PDO $pdo): void
 
     if ($totalProducts === 0) {
         $shirtVariants = json_encode([
-            'S'  => ['price' => 890.0, 'stock' => 10],
-            'M'  => ['price' => 890.0, 'stock' => 12],
-            'L'  => ['price' => 940.0, 'stock' => 8],
-            'XL' => ['price' => 990.0, 'stock' => 6],
+            'S'  => ['price' => 750.0, 'stock' => 10],
+            'M'  => ['price' => 750.0, 'stock' => 12],
+            'L'  => ['price' => 750.0, 'stock' => 8],
+            'XL' => ['price' => 750.0, 'stock' => 6],
         ]);
         $pantsVariants = json_encode([
-            'S'  => ['price' => 1150.0, 'stock' => 10],
-            'M'  => ['price' => 1150.0, 'stock' => 12],
-            'L'  => ['price' => 1200.0, 'stock' => 8],
-            'XL' => ['price' => 1250.0, 'stock' => 6],
+            'S'  => ['price' => 850.0, 'stock' => 10],
+            'M'  => ['price' => 850.0, 'stock' => 12],
+            'L'  => ['price' => 850.0, 'stock' => 8],
+            'XL' => ['price' => 850.0, 'stock' => 6],
+        ]);
+        $setVariants = json_encode([
+            'S'  => ['price' => 1500.0, 'stock' => 8],
+            'M'  => ['price' => 1500.0, 'stock' => 10],
+            'L'  => ['price' => 1500.0, 'stock' => 6],
+            'XL' => ['price' => 1500.0, 'stock' => 5],
         ]);
         $seed = [
             [
                 'lt-001',
                 'Katsa Upcycled Button-Down Shirt',
-                890.00,
+                750.00,
                 $shirtVariants,
-                'Upcycled Katsa',
+                'Upcycled Katsa · Top',
                 'Signature',
                 'shirt',
                 'assets/products/katsa-shirt-front.jpg',
@@ -354,14 +360,26 @@ function ensure_portal_tables(PDO $pdo): void
             [
                 'lt-002',
                 'Katsa Wide-Leg Statement Pants',
-                1150.00,
+                850.00,
                 $pantsVariants,
-                'Reclaimed Flour Sack',
+                'Reclaimed Flour Sack · Bottom',
                 'Bestseller',
                 'trousers',
                 'assets/products/katsa-pants-front.jpg',
                 'assets/products/katsa-pants-back.jpg',
                 'Relaxed wide-leg trousers with an easy elastic waistband and aqua pocket trim up front — turning around to reveal bold vintage Wellington Flour Mills katsa graphics across the back.',
+            ],
+            [
+                'lt-003',
+                'Katsa Signature Complete Set',
+                1500.00,
+                $setVariants,
+                'Top + Bottom Bundle · Save ₱100',
+                'Value Set',
+                'set',
+                'assets/media/collage.jpg',
+                '',
+                'The complete Leafs & Thread look — includes both the Katsa Upcycled Button-Down Shirt (₱750) and Katsa Wide-Leg Statement Pants (₱850) together for a fixed bundle price of ₱1,500.',
             ],
         ];
         $stmt = $pdo->prepare(
@@ -370,6 +388,58 @@ function ensure_portal_tables(PDO $pdo): void
         );
         foreach ($seed as $row) {
             $stmt->execute($row);
+        }
+        $pdo->prepare('INSERT IGNORE INTO store_settings (setting_key, setting_value) VALUES ("catalog_set_pricing_v1", "1")')->execute();
+    } else {
+        // One-time migration for existing databases: update fixed top/bottom prices and add the complete set
+        $migrated = $pdo->query("SELECT setting_value FROM store_settings WHERE setting_key = 'catalog_set_pricing_v1' LIMIT 1")->fetchColumn();
+        if ($migrated !== '1') {
+            $fixedUpdates = [
+                'lt-001' => 750.0,
+                'lt-002' => 850.0,
+            ];
+            $selProd = $pdo->prepare('SELECT id, price, variants_json FROM products WHERE sku = :sku LIMIT 1');
+            $updProd = $pdo->prepare('UPDATE products SET price = :price, variants_json = :variants WHERE id = :id');
+            foreach ($fixedUpdates as $sku => $fixedPrice) {
+                $selProd->execute([':sku' => $sku]);
+                $existing = $selProd->fetch();
+                if ($existing) {
+                    $vars = normalize_product_variants($existing['variants_json'] ?? null, $fixedPrice);
+                    foreach ($vars as $sz => $v) {
+                        $vars[$sz]['price'] = $fixedPrice;
+                    }
+                    $updProd->execute([
+                        ':price'    => $fixedPrice,
+                        ':variants' => json_encode($vars),
+                        ':id'       => (int)$existing['id'],
+                    ]);
+                }
+            }
+
+            $setVariants = json_encode([
+                'S'  => ['price' => 1500.0, 'stock' => 8],
+                'M'  => ['price' => 1500.0, 'stock' => 10],
+                'L'  => ['price' => 1500.0, 'stock' => 6],
+                'XL' => ['price' => 1500.0, 'stock' => 5],
+            ]);
+            $insSet = $pdo->prepare(
+                'INSERT IGNORE INTO products (sku, name, price, variants_json, tag, badge, art, image_url, back_image_url, description)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            );
+            $insSet->execute([
+                'lt-003',
+                'Katsa Signature Complete Set',
+                1500.00,
+                $setVariants,
+                'Top + Bottom Bundle · Save ₱100',
+                'Value Set',
+                'set',
+                'assets/media/collage.jpg',
+                '',
+                'The complete Leafs & Thread look — includes both the Katsa Upcycled Button-Down Shirt (₱750) and Katsa Wide-Leg Statement Pants (₱850) together for a fixed bundle price of ₱1,500.',
+            ]);
+
+            $pdo->prepare('INSERT INTO store_settings (setting_key, setting_value) VALUES ("catalog_set_pricing_v1", "1") ON DUPLICATE KEY UPDATE setting_value = "1"')->execute();
         }
     }
 
