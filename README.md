@@ -111,10 +111,11 @@ DB_CHARSET=utf8mb4
 2. Open **http://localhost/phpmyadmin**, go to the **Import** tab, select `database/database.sql`, and click **Import**.
 
 ### 3. Start the Site
-Run PHP's built-in server from the project folder:
+Run PHP's built-in server with the security router from the project folder:
 ```powershell
-php -S 127.0.0.1:8080
+php -S 127.0.0.1:8080 router.php
 ```
 Then open **http://127.0.0.1:8080** in your browser.
+*(Running with `router.php` enables the custom **404 Not Found** and **403 Restricted Access** UI pages and blocks direct access to sensitive files like `.env`, `config/db.php`, and `database/database.sql`.)*
 
 *(Alternatively, copy the folder into `xampp/htdocs/leafs-thread/` and visit `http://localhost/leafs-thread/`.)*

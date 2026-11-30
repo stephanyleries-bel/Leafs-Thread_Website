@@ -6705,3 +6705,248 @@ html.lt-dark-mode .admin-toast-close:hover {
     width: auto;
   }
 }
+
+/* =========================================================
+   Security & Error Pages (404 Not Found / 403 Restricted)
+   ========================================================= */
+.lt-error-page {
+  --err-accent: var(--primary-green);
+  --err-tint: rgba(75, 83, 32, 0.10);
+  --err-ring: rgba(75, 83, 32, 0.045);
+  --err-border: rgba(75, 83, 32, 0.22);
+  --err-watermark: rgba(75, 83, 32, 0.055);
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.lt-error-restricted {
+  --err-accent: var(--error);
+  --err-tint: rgba(163, 58, 42, 0.10);
+  --err-ring: rgba(163, 58, 42, 0.05);
+  --err-border: rgba(163, 58, 42, 0.28);
+  --err-watermark: rgba(163, 58, 42, 0.065);
+}
+
+.lt-error-page .portal-topbar,
+.lt-error-footer {
+  flex-shrink: 0;
+}
+
+.lt-error-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(1rem, 3vh, 2rem) 0;
+}
+
+.lt-error-card {
+  position: relative;
+  overflow: hidden;
+  max-width: 540px;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 3.5vh, 2.25rem) clamp(1.25rem, 4vw, 2.5rem);
+  background: linear-gradient(180deg, rgba(255, 253, 249, 0.95) 0%, rgba(234, 222, 201, 0.56) 100%);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  text-align: center;
+  backdrop-filter: blur(10px);
+}
+
+.lt-error-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 4px;
+  background: linear-gradient(90deg, var(--err-accent), var(--accent-ochre));
+}
+
+.lt-error-watermark {
+  position: absolute;
+  top: -0.18em;
+  right: 0.08em;
+  font-family: var(--font-heading);
+  font-size: clamp(5.5rem, 15vw, 8.5rem);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: var(--err-watermark);
+  pointer-events: none;
+  user-select: none;
+}
+
+.lt-error-emblem {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 0.9rem;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--err-accent);
+  background: var(--err-tint);
+  border: 1px solid var(--err-border);
+  box-shadow: 0 0 0 8px var(--err-ring);
+}
+
+.lt-error-emblem svg {
+  width: 26px;
+  height: 26px;
+}
+
+.lt-error-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.85rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--err-accent);
+  background: var(--err-tint);
+  border: 1px solid var(--err-border);
+  margin-bottom: 0.75rem;
+}
+
+.lt-error-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.lt-error-restricted .lt-error-dot {
+  animation: ltErrorPulse 2s ease-in-out infinite;
+}
+
+@keyframes ltErrorPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
+
+.lt-error-title {
+  position: relative;
+  font-size: clamp(1.75rem, 4vw, 2.35rem);
+  margin-bottom: 0.55rem;
+}
+
+.lt-error-restricted .lt-error-title em {
+  color: var(--error);
+}
+
+.lt-error-lead {
+  position: relative;
+  max-width: 430px;
+  margin: 0 auto 1.15rem;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+
+.lt-error-notice {
+  position: relative;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.74);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  padding: 0.85rem 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.lt-error-notice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+  padding-bottom: 0.6rem;
+  margin-bottom: 0.6rem;
+  border-bottom: 1px dashed var(--border-soft);
+}
+
+.lt-error-notice-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.lt-error-path {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0.2rem 0.55rem;
+  border-radius: var(--radius-sm);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  color: var(--err-accent);
+  background: var(--err-tint);
+  border: 1px solid var(--err-border);
+  word-break: break-all;
+}
+
+.lt-error-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.lt-error-meta strong {
+  color: var(--text-dark);
+  font-weight: 600;
+}
+
+.lt-error-actions {
+  display: flex;
+  justify-content: center;
+}
+
+.lt-error-actions .btn {
+  min-width: 190px;
+  justify-content: center;
+}
+
+.lt-error-footer {
+  padding-top: 0.9rem;
+  padding-bottom: 0.9rem;
+}
+
+/* Dark Mode — Security & Error Pages */
+html.lt-dark-mode .lt-error-page {
+  --err-tint: rgba(169, 186, 110, 0.12);
+  --err-ring: rgba(169, 186, 110, 0.05);
+  --err-border: rgba(169, 186, 110, 0.28);
+  --err-watermark: rgba(169, 186, 110, 0.06);
+}
+
+html.lt-dark-mode .lt-error-restricted {
+  --err-tint: rgba(240, 138, 123, 0.12);
+  --err-ring: rgba(240, 138, 123, 0.05);
+  --err-border: rgba(240, 138, 123, 0.30);
+  --err-watermark: rgba(240, 138, 123, 0.07);
+}
+
+html.lt-dark-mode .lt-error-card {
+  background: linear-gradient(180deg, rgba(35, 40, 30, 0.92) 0%, rgba(24, 28, 21, 0.96) 100%);
+  border-color: rgba(234, 222, 201, 0.14);
+}
+
+html.lt-dark-mode .lt-error-notice {
+  background: rgba(20, 23, 18, 0.68);
+  border-color: rgba(234, 222, 201, 0.12);
+}
+
+@media (max-width: 560px) {
+  .lt-error-actions .btn {
+    width: 100%;
+  }
+}

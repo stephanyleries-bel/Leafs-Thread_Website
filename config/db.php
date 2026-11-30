@@ -6,6 +6,12 @@
 
 declare(strict_types=1);
 
+// Block direct browser access to database configuration
+if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
+    require_once dirname(__DIR__) . '/errors/error-page.php';
+    lt_render_error_page(403, null, 'Direct access to database configuration files is restricted.');
+}
+
 /**
  * Load key=value pairs from .env into $_ENV (zero external dependencies).
  */
