@@ -1,0 +1,60 @@
+name: Deploy to InfinityFree
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Optimize Media & Deploy via FTP
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compress product-trailer.mp4 under InfinityFree 10MB limit
+        run: |
+          FILE="assets/media/product-trailer.mp4"
+          if [ -f "$FILE" ]; then
+            SIZE=$(stat -c%s "$FILE")
+            echo "Original size: $((SIZE / 1024 / 1024)) MB"
+            if [ "$SIZE" -gt 9437184 ]; then
+              ffmpeg -y -i "$FILE" \
+                -vcodec libx264 -crf 28 -preset medium \
+                -vf "scale='min(1280,iw)':-2" \
+                -acodec aac -b:a 96k -movflags +faststart \
+                "${FILE}.tmp.mp4"
+              NEW_SIZE=$(stat -c%s "${FILE}.tmp.mp4")
+              if [ "$NEW_SIZE" -gt 9437184 ]; then
+                ffmpeg -y -i "$FILE" \
+                  -vcodec libx264 -crf 33 -preset medium \
+                  -vf "scale='min(854,iw)':-2" \
+                  -acodec aac -b:a 64k -movflags +faststart \
+                  "${FILE}.tmp.mp4"
+              fi
+              mv "${FILE}.tmp.mp4" "$FILE"
+              FINAL_SIZE=$(stat -c%s "$FILE")
+              echo "Compressed size: $((FINAL_SIZE / 1024 / 1024)) MB ($FINAL_SIZE bytes)"
+            fi
+          fi
+
+      - name: Sync files to InfinityFree
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          server-dir: /htdocs/
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/.github/**
+            **/.env
+            **/.env.example
+            README.md
+            router.php
+            database/**
+
