@@ -21,7 +21,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
 }
 
 require_once dirname(__DIR__) . '/config/db.php';
-require_once dirname(__DIR__) . '/config/chatbot_knowledge.php';
+require_once dirname(__DIR__) . '/config/assistant_knowledge.php';
 
 // Basic per-session rate limiting (25 messages per 5 minutes)
 if (session_status() === PHP_SESSION_NONE) {
@@ -185,7 +185,7 @@ if (function_exists('curl_init')) {
     if ($responseBody === false) {
         $transportErr = curl_error($ch);
     }
-    curl_close($ch);
+    unset($ch);
 } else {
     $context = stream_context_create([
         'http' => [

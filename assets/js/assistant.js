@@ -1,6 +1,6 @@
 /**
  * Leafs & Thread — AI Shopping & Brand Assistant Widget
- * Floating chatbot powered by Gemini 2.5 Flash via api/chat.php.
+ * Floating assistant powered by Gemini 2.5 Flash via api/assistant.php.
  * Persists conversation across index.html and pages/shop.html in sessionStorage.
  */
 (() => {
@@ -13,8 +13,8 @@
   const API_URL =
     (currentScript && currentScript.dataset && currentScript.dataset.apiUrl) ||
     (window.location.pathname.indexOf("/pages/") !== -1
-      ? "../api/chat.php"
-      : "api/chat.php");
+      ? "../api/assistant.php"
+      : "api/assistant.php");
 
   const WELCOME_MESSAGE =
     "Hi! I'm the **Leafs & Thread** Assistant. Ask me anything about our sustainable katsa apparel, bamboo-charcoal patches, sizes, garment care, shipping, payments, or our brand story!";

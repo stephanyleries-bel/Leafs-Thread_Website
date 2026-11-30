@@ -435,22 +435,12 @@ if ($adminInitials === '') {
       <?php endif; ?>
 
       <!-- Filters & Activity Table -->
-      <section class="admin-panel" aria-label="Audit trail records">
-        <div class="admin-panel-head">
-          <div>
-            <h2>Activity Trail</h2>
-            <p class="admin-panel-sub">
-              <?php if ($totalFiltered > 0): ?>
-                Showing <?= number_format($rangeStart) ?>&ndash;<?= number_format($rangeEnd) ?> of <?= number_format($totalFiltered) ?> record<?= $totalFiltered === 1 ? '' : 's' ?>
-              <?php else: ?>
-                Showing 0 records
-              <?php endif; ?>
-              <?= $hasActiveFilters ? '(filtered)' : '(most recent first)' ?>.
-            </p>
+      <section class="admin-panel audit-panel" id="auditPanel" aria-label="Audit trail records">
+        <div class="audit-loading-overlay" id="auditLoadingOverlay" role="status" aria-live="polite" hidden>
+          <div class="audit-loading-card">
+            <span class="audit-loading-spinner" aria-hidden="true"></span>
+            <span class="audit-loading-text" id="auditLoadingText">Loading audit logs…</span>
           </div>
-          <?php if ($hasActiveFilters): ?>
-            <a href="audit-logs.php" class="portal-back-link audit-clear-btn">Clear Filters</a>
-          <?php endif; ?>
         </div>
 
         <form method="GET" action="audit-logs.php" class="audit-filter-bar">
@@ -500,6 +490,9 @@ if ($adminInitials === '') {
 
           <div class="audit-filter-submit">
             <button type="submit" class="btn btn-primary btn-sm">Apply</button>
+            <?php if ($hasActiveFilters): ?>
+              <a href="audit-logs.php" class="btn btn-outline btn-sm audit-clear-btn" title="Clear all filters" aria-label="Clear all filters">Clear</a>
+            <?php endif; ?>
           </div>
         </form>
 
@@ -586,7 +579,7 @@ if ($adminInitials === '') {
               <?php if ($dateFrom !== ''): ?><input type="hidden" name="from" value="<?= h($dateFrom) ?>"><?php endif; ?>
               <?php if ($dateTo !== ''): ?><input type="hidden" name="to" value="<?= h($dateTo) ?>"><?php endif; ?>
               <label for="auditPerPage">Rows:</label>
-              <select id="auditPerPage" name="per_page" onchange="this.form.submit()">
+              <select id="auditPerPage" name="per_page">
                 <?php foreach ($allowedPerPage as $opt): ?>
                   <option value="<?= $opt ?>"<?= $perPage === $opt ? ' selected' : '' ?>><?= $opt ?></option>
                 <?php endforeach; ?>
@@ -663,6 +656,58 @@ if ($adminInitials === '') {
             accountTrigger.focus();
           }
         });
+      }
+
+      const auditPanel = document.getElementById('auditPanel');
+      const loadingOverlay = document.getElementById('auditLoadingOverlay');
+      const loadingText = document.getElementById('auditLoadingText');
+      if (auditPanel && loadingOverlay) {
+        function isModifiedClick(e) {
+          return e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
+        }
+        function showLoading(message) {
+          if (loadingText && message) {
+            loadingText.textContent = message;
+          }
+          auditPanel.classList.add('is-loading');
+          auditPanel.setAttribute('aria-busy', 'true');
+          loadingOverlay.hidden = false;
+        }
+        function hideLoading() {
+          auditPanel.classList.remove('is-loading');
+          auditPanel.removeAttribute('aria-busy');
+          loadingOverlay.hidden = true;
+        }
+
+        auditPanel.addEventListener('click', function (e) {
+          if (isModifiedClick(e)) return;
+          const pageLink = e.target.closest('a.audit-page-btn, a.audit-page-num');
+          if (pageLink) {
+            showLoading('Loading page…');
+            return;
+          }
+          const clearLink = e.target.closest('a.audit-clear-btn');
+          if (clearLink) {
+            showLoading('Clearing filters…');
+          }
+        });
+
+        const filterForm = auditPanel.querySelector('form.audit-filter-bar');
+        if (filterForm) {
+          filterForm.addEventListener('submit', function () {
+            showLoading('Applying filters…');
+          });
+        }
+
+        const perPageSelect = document.getElementById('auditPerPage');
+        if (perPageSelect && perPageSelect.form) {
+          perPageSelect.addEventListener('change', function () {
+            showLoading('Updating rows…');
+            perPageSelect.form.submit();
+          });
+        }
+
+        window.addEventListener('pageshow', hideLoading);
       }
     })();
   </script>

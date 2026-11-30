@@ -7850,7 +7850,7 @@ html.lt-dark-mode .sg-svg-pill {
 
 .audit-filter-bar {
   display: grid;
-  grid-template-columns: minmax(220px, 2fr) repeat(4, minmax(140px, 1fr)) auto;
+  grid-template-columns: minmax(180px, 1.8fr) repeat(4, minmax(125px, 1fr)) auto;
   gap: 0.85rem;
   align-items: end;
   padding: 1.05rem 1.15rem;
@@ -7919,15 +7919,21 @@ html.lt-dark-mode .sg-svg-pill {
 .audit-filter-submit {
   display: flex;
   align-items: flex-end;
+  gap: 0.45rem;
 }
 
 .audit-filter-submit .btn {
   height: 44px;
-  padding: 0 1.35rem;
+  padding: 0 1.05rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   white-space: nowrap;
+}
+
+.audit-filter-submit .audit-clear-btn {
+  padding: 0 0.85rem;
+  font-size: 0.76rem;
 }
 
 .audit-ts-cell strong {
@@ -8162,6 +8168,7 @@ a.audit-page-num:hover {
     grid-column: 1 / -1;
   }
   .audit-filter-submit .btn {
+    flex: 1;
     width: 100%;
   }
 }
@@ -8262,6 +8269,89 @@ html.lt-dark-mode .audit-cat-settings {
 html.lt-dark-mode .audit-cat-managers {
   background: rgba(244, 63, 94, 0.2);
   color: #FDA4AF;
+}
+
+/* Audit Logs Loading Overlay */
+.audit-panel {
+  position: relative;
+}
+
+.audit-panel.is-loading .audit-filter-bar,
+.audit-panel.is-loading .audit-pagination {
+  pointer-events: none;
+}
+
+.audit-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(248, 246, 240, 0.72);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  border-radius: inherit;
+  animation: auditFadeIn 0.16s var(--ease);
+}
+
+.audit-loading-overlay[hidden] {
+  display: none;
+}
+
+.audit-loading-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.8rem 1.35rem;
+  background: #FFFFFF;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  box-shadow: var(--shadow-md, 0 10px 28px rgba(45, 51, 25, 0.12));
+  color: var(--text-main);
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.audit-loading-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(75, 83, 32, 0.2);
+  border-top-color: var(--primary-green);
+  animation: auditSpin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes auditSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes auditFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+html.lt-dark-mode .audit-loading-overlay {
+  background: rgba(20, 23, 18, 0.72);
+}
+
+html.lt-dark-mode .audit-loading-card {
+  background: #1C2018;
+  border-color: var(--border-soft);
+  color: var(--text-main);
+}
+
+html.lt-dark-mode .audit-loading-spinner {
+  border-color: rgba(169, 186, 110, 0.24);
+  border-top-color: var(--primary-green);
 }
 
 
