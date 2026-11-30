@@ -242,6 +242,29 @@ function ensure_portal_tables(PDO $pdo): void
         $insSet->execute([':k' => $k, ':v' => $v]);
     }
 
+    // Audit Logs table (tracks manager actions, auth events, and order activity)
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS audit_logs (
+            id          INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+            actor_id    INT UNSIGNED  NULL,
+            actor_name  VARCHAR(150)  NOT NULL,
+            actor_email VARCHAR(190)  NULL,
+            actor_role  VARCHAR(50)   NOT NULL DEFAULT "System",
+            category    VARCHAR(40)   NOT NULL,
+            action      VARCHAR(80)   NOT NULL,
+            target_type VARCHAR(40)   NULL,
+            target_id   VARCHAR(64)   NULL,
+            details     TEXT          NULL,
+            ip_address  VARCHAR(45)   NULL,
+            user_agent  VARCHAR(255)  NULL,
+            created_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY idx_audit_created (created_at),
+            KEY idx_audit_category (category),
+            KEY idx_audit_actor (actor_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+
     // Sync Main Manager account from .env so it is always approved and active
     $mainEmail = strtolower(trim(env('MAIN_ADMIN_EMAIL', '')));
     $mainPass  = env('MAIN_ADMIN_PASSWORD', '');
@@ -711,4 +734,81 @@ function get_shipping_settings(PDO $pdo): array
     }
 
     return $defaults;
+}
+
+/**
+ * Best-effort client IP address for audit trail records.
+ */
+function get_client_ip(): string
+{
+    $candidates = [
+        $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '',
+        $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '',
+        $_SERVER['REMOTE_ADDR'] ?? '',
+    ];
+    foreach ($candidates as $raw) {
+        if (!is_string($raw) || trim($raw) === '') {
+            continue;
+        }
+        $first = trim(explode(',', $raw)[0]);
+        if ($first !== '' && filter_var($first, FILTER_VALIDATE_IP)) {
+            return mb_substr($first, 0, 45);
+        }
+    }
+    return '';
+}
+
+/**
+ * Records an audit log entry without ever interrupting the primary request.
+ *
+ * Supported keys in $event:
+ *   actor_id    (?int)
+ *   actor_name  (string)
+ *   actor_email (?string)
+ *   actor_role  (string)  e.g. 'Main Manager', 'Manager', 'Customer', 'Guest', 'System'
+ *   category    (string)  e.g. 'auth', 'products', 'orders', 'vouchers', 'settings', 'managers'
+ *   action      (string)  short human-readable action label
+ *   target_type (?string) e.g. 'product', 'order', 'voucher', 'manager', 'settings'
+ *   target_id   (?string) e.g. SKU, tracking ID, voucher code, manager email
+ *   details     (?string) descriptive summary of what changed
+ */
+function log_audit_event(PDO $pdo, array $event): void
+{
+    try {
+        ensure_portal_tables($pdo);
+
+        $actorId    = isset($event['actor_id']) && $event['actor_id'] !== null ? (int)$event['actor_id'] : null;
+        $actorName  = mb_substr(trim((string)($event['actor_name'] ?? 'System')) ?: 'System', 0, 150);
+        $actorEmail = trim((string)($event['actor_email'] ?? ''));
+        $actorRole  = mb_substr(trim((string)($event['actor_role'] ?? 'System')) ?: 'System', 0, 50);
+        $category   = mb_substr(strtolower(trim((string)($event['category'] ?? 'system'))) ?: 'system', 0, 40);
+        $action     = mb_substr(trim((string)($event['action'] ?? 'System Action')) ?: 'System Action', 0, 80);
+        $targetType = trim((string)($event['target_type'] ?? ''));
+        $targetId   = trim((string)($event['target_id'] ?? ''));
+        $details    = trim((string)($event['details'] ?? ''));
+        $ip         = get_client_ip();
+        $ua         = mb_substr(trim((string)($_SERVER['HTTP_USER_AGENT'] ?? '')), 0, 255);
+
+        $stmt = $pdo->prepare(
+            'INSERT INTO audit_logs
+               (actor_id, actor_name, actor_email, actor_role, category, action, target_type, target_id, details, ip_address, user_agent)
+             VALUES
+               (:actor_id, :actor_name, :actor_email, :actor_role, :category, :action, :target_type, :target_id, :details, :ip_address, :user_agent)'
+        );
+        $stmt->execute([
+            ':actor_id'    => $actorId,
+            ':actor_name'  => $actorName,
+            ':actor_email' => $actorEmail !== '' ? mb_substr($actorEmail, 0, 190) : null,
+            ':actor_role'  => $actorRole,
+            ':category'    => $category,
+            ':action'      => $action,
+            ':target_type' => $targetType !== '' ? mb_substr($targetType, 0, 40) : null,
+            ':target_id'   => $targetId !== '' ? mb_substr($targetId, 0, 64) : null,
+            ':details'     => $details !== '' ? mb_substr($details, 0, 2000) : null,
+            ':ip_address'  => $ip !== '' ? $ip : null,
+            ':user_agent'  => $ua !== '' ? $ua : null,
+        ]);
+    } catch (Throwable $e) {
+        error_log('[Leafs & Thread] Audit log write failed: ' . $e->getMessage());
+    }
 }

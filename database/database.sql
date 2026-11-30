@@ -99,3 +99,23 @@ INSERT IGNORE INTO products (sku, name, price, variants_json, tag, badge, art, i
   ('lt-001', 'Katsa Upcycled Button-Down Shirt', 750.00, '{"S":{"price":750,"stock":10},"M":{"price":750,"stock":12},"L":{"price":750,"stock":8},"XL":{"price":750,"stock":6}}', 'Upcycled Katsa · Top', 'Signature', 'shirt', 'assets/products/katsa-shirt-front.jpg', 'assets/products/katsa-shirt-back.jpg', 'Crisp white short-sleeve collared button-down crafted from reclaimed katsa cotton, featuring aqua flour-sack sleeve accents, dark buttons, and our embroidered Leafs & Thread leaf patch.'),
   ('lt-002', 'Katsa Wide-Leg Statement Pants', 850.00, '{"S":{"price":850,"stock":10},"M":{"price":850,"stock":12},"L":{"price":850,"stock":8},"XL":{"price":850,"stock":6}}', 'Reclaimed Flour Sack · Bottom', 'Bestseller', 'trousers', 'assets/products/katsa-pants-front.jpg', 'assets/products/katsa-pants-back.jpg', 'Relaxed wide-leg trousers with an easy elastic waistband and aqua pocket trim up front — turning around to reveal bold vintage Wellington Flour Mills katsa graphics across the back.'),
   ('lt-003', 'Katsa Signature Complete Set', 1500.00, '{"S":{"price":1500,"stock":8},"M":{"price":1500,"stock":10},"L":{"price":1500,"stock":6},"XL":{"price":1500,"stock":5}}', 'Top + Bottom Bundle · Save ₱100', 'Value Set', 'set', 'assets/media/collage.jpg', '', 'The complete Leafs & Thread look — includes both the Katsa Upcycled Button-Down Shirt (₱750) and Katsa Wide-Leg Statement Pants (₱850) together for a fixed bundle price of ₱1,500.');
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id                INT UNSIGNED   NOT NULL AUTO_INCREMENT,
+  actor_id          INT UNSIGNED   NULL,
+  actor_name        VARCHAR(150)   NOT NULL,
+  actor_email       VARCHAR(190)   NULL,
+  actor_role        VARCHAR(50)    NOT NULL DEFAULT 'System',
+  category          VARCHAR(40)    NOT NULL,
+  action            VARCHAR(80)    NOT NULL,
+  target_type       VARCHAR(40)    NULL,
+  target_id         VARCHAR(64)    NULL,
+  details           TEXT           NULL,
+  ip_address        VARCHAR(45)    NULL,
+  user_agent        VARCHAR(255)   NULL,
+  created_at        TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_audit_created (created_at),
+  KEY idx_audit_category (category),
+  KEY idx_audit_actor (actor_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

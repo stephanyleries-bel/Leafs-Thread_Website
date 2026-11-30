@@ -14,9 +14,13 @@ session_start();
 
 require_once dirname(__DIR__) . '/config/db.php';
 
-// Redirect already-authenticated managers straight to the dashboard
+$allowedNext = ['admin.php', 'audit-logs.php'];
+$rawNext = trim((string)($_GET['next'] ?? $_POST['next'] ?? ''));
+$nextPage = in_array($rawNext, $allowedNext, true) ? $rawNext : 'admin.php';
+
+// Redirect already-authenticated managers straight to the requested admin page
 if (!empty($_SESSION['admin_id'])) {
-    header('Location: admin.php');
+    header('Location: ' . $nextPage);
     exit;
 }
 
@@ -85,6 +89,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':password_hash' => $hash,
                         ]);
 
+                        log_audit_event($pdo, [
+                            'actor_id'    => (int)$pdo->lastInsertId(),
+                            'actor_name'  => $oldName,
+                            'actor_email' => $oldEmail,
+                            'actor_role'  => 'Applicant',
+                            'category'    => 'managers',
+                            'action'      => 'Manager Application Submitted',
+                            'target_type' => 'manager',
+                            'target_id'   => $oldEmail,
+                            'details'     => $oldName . ' (' . $oldEmail . ') submitted a new manager sign-up application (pending Main Manager approval).',
+                        ]);
+
                         $notice   = 'Application submitted! Your manager account is pending approval from the Main Manager. You can log in once approved.';
                         $oldName  = '';
                         $oldEmail = '';
@@ -105,10 +121,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $admin = $stmt->fetch();
 
                     if (!$admin || !password_verify($password, (string)$admin['password_hash'])) {
+                        log_audit_event($pdo, [
+                            'actor_id'    => $admin ? (int)$admin['id'] : null,
+                            'actor_name'  => $admin ? (string)$admin['full_name'] : 'Unknown User',
+                            'actor_email' => $oldEmail,
+                            'actor_role'  => $admin ? (string)$admin['role'] : 'Guest',
+                            'category'    => 'auth',
+                            'action'      => 'Failed Login Attempt',
+                            'target_type' => 'auth',
+                            'target_id'   => $oldEmail,
+                            'details'     => 'Invalid email or password entered on Manager Portal login.',
+                        ]);
                         $error = 'Invalid email or password.';
                     } elseif (($admin['status'] ?? 'pending') === 'pending') {
+                        log_audit_event($pdo, [
+                            'actor_id'    => (int)$admin['id'],
+                            'actor_name'  => (string)$admin['full_name'],
+                            'actor_email' => (string)$admin['email'],
+                            'actor_role'  => (string)$admin['role'],
+                            'category'    => 'auth',
+                            'action'      => 'Login Blocked (Pending)',
+                            'target_type' => 'auth',
+                            'target_id'   => (string)$admin['email'],
+                            'details'     => 'Login blocked because manager application is still pending Main Manager approval.',
+                        ]);
                         $error = 'Your manager application is still pending approval from the Main Manager.';
                     } elseif (($admin['status'] ?? 'pending') === 'rejected') {
+                        log_audit_event($pdo, [
+                            'actor_id'    => (int)$admin['id'],
+                            'actor_name'  => (string)$admin['full_name'],
+                            'actor_email' => (string)$admin['email'],
+                            'actor_role'  => (string)$admin['role'],
+                            'category'    => 'auth',
+                            'action'      => 'Login Blocked (Declined)',
+                            'target_type' => 'auth',
+                            'target_id'   => (string)$admin['email'],
+                            'details'     => 'Login blocked because manager access was declined or revoked.',
+                        ]);
                         $error = 'Your manager application was declined by the Main Manager.';
                     } else {
                         session_regenerate_id(true);
@@ -118,7 +167,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $_SESSION['admin_role']  = (string)$admin['role'];
                         $_SESSION['csrf_token']  = bin2hex(random_bytes(32));
 
-                        header('Location: admin.php');
+                        log_audit_event($pdo, [
+                            'actor_id'    => (int)$admin['id'],
+                            'actor_name'  => (string)$admin['full_name'],
+                            'actor_email' => (string)$admin['email'],
+                            'actor_role'  => (string)$admin['role'],
+                            'category'    => 'auth',
+                            'action'      => 'Manager Logged In',
+                            'target_type' => 'auth',
+                            'target_id'   => (string)$admin['email'],
+                            'details'     => 'Signed in to the Manager Portal' . ($nextPage === 'audit-logs.php' ? ' (redirected to Audit Logs).' : '.'),
+                        ]);
+
+                        header('Location: ' . $nextPage);
                         exit;
                     }
                 }
@@ -202,9 +263,12 @@ function h(string $value): string
         <?php endif; ?>
 
         <?php if ($mode === 'login'): ?>
-          <form method="POST" action="admin-auth.php?mode=login" class="auth-form" novalidate>
+          <form method="POST" action="admin-auth.php?mode=login<?= $nextPage !== 'admin.php' ? '&amp;next=' . urlencode($nextPage) : '' ?>" class="auth-form" novalidate>
             <input type="hidden" name="action" value="login">
             <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+            <?php if ($nextPage !== 'admin.php'): ?>
+              <input type="hidden" name="next" value="<?= h($nextPage) ?>">
+            <?php endif; ?>
 
             <div class="form-group">
               <label for="loginEmail">Email Address <span class="req">*</span></label>

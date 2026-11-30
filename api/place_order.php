@@ -395,6 +395,25 @@ try {
     }
 
     $pdo->commit();
+
+    log_audit_event($pdo, [
+        'actor_id'    => null,
+        'actor_name'  => $customerName,
+        'actor_email' => $customerEmail,
+        'actor_role'  => 'Customer',
+        'category'    => 'orders',
+        'action'      => 'Customer Placed Order',
+        'target_type' => 'order',
+        'target_id'   => $trackingId,
+        'details'     => sprintf(
+            'Order #%s placed via %s for ₱%s (%d item%s).',
+            $trackingId,
+            $paymentMethod,
+            number_format($serverTotal, 2),
+            count($normalizedItems),
+            count($normalizedItems) === 1 ? '' : 's'
+        ),
+    ]);
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();

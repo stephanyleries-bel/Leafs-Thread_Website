@@ -132,6 +132,20 @@ try {
     $isMainManager = ($adminRole === 'Main Manager');
     $_SESSION['admin_role'] = $adminRole;
 
+    $recordAudit = static function (string $category, string $auditAction, string $targetType = '', string $targetId = '', string $details = '') use ($pdo, $adminId, $adminName, $adminEmail, $adminRole): void {
+        log_audit_event($pdo, [
+            'actor_id'    => $adminId,
+            'actor_name'  => $adminName,
+            'actor_email' => $adminEmail,
+            'actor_role'  => $adminRole,
+            'category'    => $category,
+            'action'      => $auditAction,
+            'target_type' => $targetType,
+            'target_id'   => $targetId,
+            'details'     => $details,
+        ]);
+    };
+
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $token  = (string)($_POST['csrf_token'] ?? '');
         $action = (string)($_POST['action'] ?? '');
@@ -221,6 +235,14 @@ try {
                     ]);
 
                     $flashSuccess = 'Added "' . $name . '" (' . $sku . ') to the live storefront catalog!';
+                    $totalStock = array_sum(array_column($variants, 'stock'));
+                    $recordAudit(
+                        'products',
+                        'Added Product',
+                        'product',
+                        $sku,
+                        sprintf('Published "%s" (%s) starting at ₱%s with %d total stock across S/M/L/XL.', $name, $sku, number_format($minPrice, 2), $totalStock)
+                    );
                 }
             }
         } elseif ($action === 'update_product') {
@@ -322,6 +344,14 @@ try {
                         ]);
 
                         $flashSuccess = 'Updated "' . $name . '" (' . $sku . ') on the live storefront.';
+                        $totalStock = array_sum(array_column($variants, 'stock'));
+                        $recordAudit(
+                            'products',
+                            'Updated Product',
+                            'product',
+                            $sku,
+                            sprintf('Edited "%s" (%s) — starting price ₱%s, total stock %d.', $name, $sku, number_format($minPrice, 2), $totalStock)
+                        );
                     }
                 }
             }
@@ -352,6 +382,9 @@ try {
                 $flashError = $variantErr;
             } else {
                 $minPrice = min(array_column($variants, 'price'));
+                $pInfoStmt = $pdo->prepare('SELECT sku, name FROM products WHERE id = :id LIMIT 1');
+                $pInfoStmt->execute([':id' => $productId]);
+                $pInfo = $pInfoStmt->fetch();
                 $upd = $pdo->prepare('UPDATE products SET price = :price, variants_json = :variants WHERE id = :id');
                 $upd->execute([
                     ':price'    => number_format($minPrice, 2, '.', ''),
@@ -359,13 +392,38 @@ try {
                     ':id'       => $productId,
                 ]);
                 $flashSuccess = 'Updated per-size pricing and stock.';
+                $pSku  = (string)($pInfo['sku'] ?? ('#' . $productId));
+                $pName = (string)($pInfo['name'] ?? 'Product');
+                $stockSummary = [];
+                foreach (['S', 'M', 'L', 'XL'] as $sz) {
+                    $stockSummary[] = $sz . ': ₱' . number_format((float)$variants[$sz]['price'], 0) . ' (' . (int)$variants[$sz]['stock'] . ')';
+                }
+                $recordAudit(
+                    'products',
+                    'Updated Stock & Pricing',
+                    'product',
+                    $pSku,
+                    sprintf('Updated variants for "%s" (%s): %s.', $pName, $pSku, implode(', ', $stockSummary))
+                );
             }
         } elseif ($action === 'delete_product') {
             $productId = (int)($_POST['product_id'] ?? 0);
             if ($productId > 0) {
+                $pInfoStmt = $pdo->prepare('SELECT sku, name FROM products WHERE id = :id LIMIT 1');
+                $pInfoStmt->execute([':id' => $productId]);
+                $pInfo = $pInfoStmt->fetch();
                 $del = $pdo->prepare('DELETE FROM products WHERE id = :id');
                 $del->execute([':id' => $productId]);
                 $flashSuccess = 'Product removed from the catalog.';
+                if ($pInfo) {
+                    $recordAudit(
+                        'products',
+                        'Deleted Product',
+                        'product',
+                        (string)$pInfo['sku'],
+                        sprintf('Removed "%s" (%s) from the live storefront catalog.', (string)$pInfo['name'], (string)$pInfo['sku'])
+                    );
+                }
             }
         } elseif ($action === 'update_order_status') {
             $orderId   = (int)($_POST['order_id'] ?? 0);
@@ -454,6 +512,26 @@ try {
                             'rejected'  => 'Order #' . $ordRow['tracking_id'] . ' rejected and item stock restored.',
                         ];
                         $flashSuccess = $labels[$newStatus] ?? 'Order updated.';
+                        $auditOrderLabels = [
+                            'confirmed' => 'Confirmed Order',
+                            'shipped'   => 'Marked Order Shipped',
+                            'delivered' => 'Marked Order Delivered',
+                            'rejected'  => 'Rejected Order',
+                        ];
+                        $orderDetail = sprintf(
+                            'Changed order #%s status from "%s" to "%s"%s.',
+                            (string)$ordRow['tracking_id'],
+                            $prevStatus,
+                            $newStatus,
+                            $note !== '' ? ' (Note: ' . $note . ')' : ''
+                        );
+                        $recordAudit(
+                            'orders',
+                            $auditOrderLabels[$newStatus] ?? 'Updated Order Status',
+                            'order',
+                            (string)$ordRow['tracking_id'],
+                            $orderDetail
+                        );
                     }
                 }
             }
@@ -552,6 +630,13 @@ try {
                         $scopeText = $voucherScope === 'shipping' ? 'Shipping' : 'Item';
                         $visText   = $visibility === 'public' ? 'shown in checkout dropdown' : 'code-only (hidden from dropdown)';
                         $flashSuccess = $scopeText . ' voucher "' . $code . '" created (' . $visText . ')!';
+                        $recordAudit(
+                            'vouchers',
+                            'Created Voucher',
+                            'voucher',
+                            $code,
+                            sprintf('Created %s %s voucher "%s" (%s, value: %s, min spend: ₱%s).', $visibility, strtolower($scopeText), $code, $discountType, number_format($discountValue, 2), number_format($minSpend, 2))
+                        );
                     }
                 }
             }
@@ -658,6 +743,13 @@ try {
                             ':id'                => $voucherId,
                         ]);
                         $flashSuccess = 'Updated voucher "' . $code . '" successfully!';
+                        $recordAudit(
+                            'vouchers',
+                            'Updated Voucher',
+                            'voucher',
+                            $code,
+                            sprintf('Edited %s %s voucher "%s" (%s, value: %s, min spend: ₱%s).', $visibility, $voucherScope, $code, $discountType, number_format($discountValue, 2), number_format($minSpend, 2))
+                        );
                     }
                 }
             }
@@ -674,14 +766,35 @@ try {
                     $flashSuccess = $nextState === 1
                         ? 'Voucher "' . $vRow['code'] . '" is now Active.'
                         : 'Voucher "' . $vRow['code'] . '" has been Paused.';
+                    $recordAudit(
+                        'vouchers',
+                        $nextState === 1 ? 'Activated Voucher' : 'Paused Voucher',
+                        'voucher',
+                        (string)$vRow['code'],
+                        $nextState === 1
+                            ? 'Resumed voucher "' . $vRow['code'] . '" so customers can redeem it.'
+                            : 'Paused voucher "' . $vRow['code'] . '" so it can no longer be redeemed.'
+                    );
                 }
             }
         } elseif ($action === 'delete_voucher') {
             $voucherId = (int)($_POST['voucher_id'] ?? 0);
             if ($voucherId > 0) {
+                $selV = $pdo->prepare('SELECT code FROM vouchers WHERE id = :id LIMIT 1');
+                $selV->execute([':id' => $voucherId]);
+                $vInfo = $selV->fetch();
                 $delV = $pdo->prepare('DELETE FROM vouchers WHERE id = :id');
                 $delV->execute([':id' => $voucherId]);
                 $flashSuccess = 'Voucher code deleted.';
+                if ($vInfo) {
+                    $recordAudit(
+                        'vouchers',
+                        'Deleted Voucher',
+                        'voucher',
+                        (string)$vInfo['code'],
+                        'Permanently deleted voucher code "' . $vInfo['code'] . '".'
+                    );
+                }
             }
         } elseif ($action === 'update_shipping_settings') {
             $feePh   = isset($_POST['shipping_fee_ph']) && is_numeric($_POST['shipping_fee_ph']) ? round((float)$_POST['shipping_fee_ph'], 2) : -1.0;
@@ -700,6 +813,13 @@ try {
                 $upSet->execute([':k' => 'shipping_fee_intl', ':v' => number_format($feeIntl, 2, '.', '')]);
                 $upSet->execute([':k' => 'free_shipping_min', ':v' => number_format($freeMin, 2, '.', '')]);
                 $flashSuccess = 'Shipping fee settings updated! Storefront checkout will use the new rates immediately.';
+                $recordAudit(
+                    'settings',
+                    'Updated Shipping Rates',
+                    'settings',
+                    'shipping',
+                    sprintf('Set PH shipping to ₱%s, International to ₱%s, and Free Shipping threshold to ₱%s.', number_format($feePh, 2), number_format($feeIntl, 2), number_format($freeMin, 2))
+                );
             }
         } elseif ($action === 'approve_manager' || $action === 'reject_manager') {
             if (!$isMainManager) {
@@ -709,6 +829,10 @@ try {
                 $newStatus = $action === 'approve_manager' ? 'approved' : 'rejected';
 
                 if ($targetId > 0 && $targetId !== $adminId) {
+                    $mInfoStmt = $pdo->prepare('SELECT full_name, email, status FROM admins WHERE id = :id AND role <> "Main Manager" LIMIT 1');
+                    $mInfoStmt->execute([':id' => $targetId]);
+                    $mInfo = $mInfoStmt->fetch();
+
                     $upd = $pdo->prepare(
                         'UPDATE admins SET status = :status WHERE id = :id AND role <> "Main Manager"'
                     );
@@ -719,6 +843,19 @@ try {
                     $flashSuccess = $newStatus === 'approved'
                         ? 'Manager application approved. They can now log in.'
                         : 'Manager application rejected / access revoked.';
+                    if ($mInfo) {
+                        $prevMStatus = (string)($mInfo['status'] ?? '');
+                        $actionLabel = $newStatus === 'approved'
+                            ? 'Approved Manager'
+                            : ($prevMStatus === 'approved' ? 'Revoked Manager Access' : 'Rejected Manager Application');
+                        $recordAudit(
+                            'managers',
+                            $actionLabel,
+                            'manager',
+                            (string)$mInfo['email'],
+                            sprintf('%s (%s) status changed from "%s" to "%s".', (string)$mInfo['full_name'], (string)$mInfo['email'], $prevMStatus, $newStatus)
+                        );
+                    }
                 }
             }
         }
@@ -886,15 +1023,6 @@ if ($adminInitials === '') {
 
             <div class="admin-account-divider" role="separator"></div>
 
-            <a href="../pages/shop.html" class="admin-account-item" role="menuitem">
-              <svg class="admin-account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M3 9l2-5h14l2 5"></path>
-                <path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"></path>
-                <path d="M5 12v8h14v-8"></path>
-              </svg>
-              <span>View Storefront</span>
-            </a>
-
             <a href="../index.html" class="admin-account-item" role="menuitem">
               <svg class="admin-account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M16 3h5v5"></path>
@@ -904,6 +1032,16 @@ if ($adminInitials === '') {
                 <path d="M4 4l5 5"></path>
               </svg>
               <span>Switch Portal</span>
+            </a>
+
+            <a href="audit-logs.php" class="admin-account-item" role="menuitem">
+              <svg class="admin-account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="8" y1="13" x2="16" y2="13"></line>
+                <line x1="8" y1="17" x2="13" y2="17"></line>
+              </svg>
+              <span>Audit Logs</span>
             </a>
 
             <div class="admin-account-divider" role="separator"></div>
