@@ -1,7 +1,7 @@
 {
   "name": "Leafs & Thread Apparel",
   "short_name": "Leafs & Thread",
-  "description": "Sustainable, affordable, and fashionable Philippine apparel crafted from upcycled katsa textiles and organic linen.",
+  "description": "Purpose-driven, authentic, and eco-conscious Philippine apparel crafted from upcycled katsa textiles and organic linen.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

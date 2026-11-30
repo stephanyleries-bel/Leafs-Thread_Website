@@ -1,7 +1,7 @@
 # Leafs & Thread — Sustainable Apparel E-Commerce Website
 
 > *Woven by Nature, Made with Purpose.*  
-> **A Sustainable, Affordable, and Fashionable.**
+> **Purpose-Driven, Authentic, Eco-conscious.**
 
 A responsive, **guest-checkout** e-commerce website built for **Leafs & Thread (L&T)** — a sustainable Philippine clothing brand crafting everyday wardrobe essentials from upcycled zero-waste *katsa* textiles and organic linen.
 
@@ -12,7 +12,7 @@ Customers can browse garments, pick sizes, manage their cart, and place orders d
 ## Brand Identity
 - **Target Customers:** Urban professionals, eco-conscious consumers, and modern minimalists looking for sustainable, everyday wardrobe essentials.
 - **Brand Personality:** Purpose-driven, authentic, professional, and earth-conscious.
-- **Brand Voice:** *Versatile, Upcycled, Purposeful.*
+- **Brand Voice:** *Diversity, Upgraded, Purposeful.*
 
 ---
 
