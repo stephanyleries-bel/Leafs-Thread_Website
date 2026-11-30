@@ -1355,9 +1355,15 @@
           return setError(field, "Please enter a valid email address."), false;
         break;
       case "mobile": {
-        const digits = value.replace(/[\s-]/g, "");
-        if (!/^(09\d{9}|\+639\d{9})$/.test(digits))
-          return setError(field, "Enter a valid PH mobile number (e.g. 09171234567)."), false;
+        const digits = value.replace(/[\s\-()]/g, "");
+        const country = getSelectedCountry();
+        const isPH = !country || country.toLowerCase() === "philippines";
+        if (isPH) {
+          if (!/^(09\d{9}|\+639\d{9})$/.test(digits))
+            return setError(field, "Enter a valid PH mobile number (e.g. 09171234567)."), false;
+        } else if (!/^\+?\d{7,15}$/.test(digits)) {
+          return setError(field, "Enter a valid international phone number (e.g. +1 555 234 5678)."), false;
+        }
         break;
       }
       case "addrCountry":

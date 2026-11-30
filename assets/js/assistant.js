@@ -12,7 +12,8 @@
   const currentScript = document.currentScript;
   const API_URL =
     (currentScript && currentScript.dataset && currentScript.dataset.apiUrl) ||
-    (window.location.pathname.indexOf("/pages/") !== -1
+    (window.location.pathname.indexOf("/pages/") !== -1 ||
+    window.location.pathname.indexOf("/admin/") !== -1
       ? "../api/assistant.php"
       : "api/assistant.php");
 

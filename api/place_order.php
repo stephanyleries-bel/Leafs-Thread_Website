@@ -145,11 +145,19 @@ if ($customerEmail === '') {
     $errors['customer_email'] = 'Please enter a valid email address.';
 }
 
-$mobileDigits = preg_replace('/[\s-]/', '', $mobileNumber) ?? '';
+$isPhilippines = ($deliveryCountry !== '')
+    ? (strcasecmp($deliveryCountry, 'Philippines') === 0)
+    : (preg_match('/,\s*Philippines\s*$/i', $deliveryAddress) === 1 || stripos($deliveryAddress, 'Philippines') !== false);
+
+$mobileDigits = preg_replace('/[\s\-()]/', '', $mobileNumber) ?? '';
 if ($mobileDigits === '') {
     $errors['mobile_number'] = 'Mobile number is required.';
-} elseif (!preg_match('/^(09\d{9}|\+639\d{9})$/', $mobileDigits)) {
-    $errors['mobile_number'] = 'Enter a valid PH mobile number (e.g. 09171234567).';
+} elseif ($isPhilippines) {
+    if (!preg_match('/^(09\d{9}|\+639\d{9})$/', $mobileDigits)) {
+        $errors['mobile_number'] = 'Enter a valid PH mobile number (e.g. 09171234567).';
+    }
+} elseif (!preg_match('/^\+?\d{7,15}$/', $mobileDigits)) {
+    $errors['mobile_number'] = 'Enter a valid international phone number (7–15 digits, e.g. +1 555 234 5678).';
 }
 
 if ($deliveryAddress === '' || mb_strlen($deliveryAddress) < 10) {
@@ -219,9 +227,6 @@ if (!is_array($items) || count($items) === 0) {
     }
 }
 
-$isPhilippines = ($deliveryCountry !== '')
-    ? (strcasecmp($deliveryCountry, 'Philippines') === 0)
-    : (preg_match('/,\s*Philippines\s*$/i', $deliveryAddress) === 1 || stripos($deliveryAddress, 'Philippines') !== false);
 $baseShipping  = $isPhilippines ? $SHIPPING_FEE_PH : $SHIPPING_FEE_INTL;
 $shipping      = ($FREE_SHIPPING_MIN > 0 && $subtotal >= $FREE_SHIPPING_MIN) ? 0.0 : $baseShipping;
 $discountAmount         = 0.0;

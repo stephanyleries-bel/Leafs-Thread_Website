@@ -219,7 +219,7 @@ function h(string $value): string
 
   <link rel="icon" type="image/png" href="../assets/logo.png">
   <link rel="apple-touch-icon" href="../assets/logo.png">
-  <link rel="manifest" href="../manifest.json">
+  <link rel="manifest" href="../manifest.json" crossorigin="use-credentials">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -411,6 +411,7 @@ function h(string $value): string
     })();
   </script>
 
+  <script src="../assets/js/assistant.js" data-api-url="../api/assistant.php" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js" defer></script>
   <script src="../assets/js/sienna-enhancements.js" defer></script>
 </body>

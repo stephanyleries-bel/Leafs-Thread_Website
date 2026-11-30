@@ -24,9 +24,7 @@ require_once dirname(__DIR__) . '/config/db.php';
 require_once dirname(__DIR__) . '/config/assistant_knowledge.php';
 
 // Basic per-session rate limiting (25 messages per 5 minutes)
-if (session_status() === PHP_SESSION_NONE) {
-    @session_start();
-}
+start_secure_session();
 $now        = time();
 $windowSecs = 300;
 $maxReqs    = 25;
@@ -92,10 +90,10 @@ if ($model === '' || !preg_match('/^[a-zA-Z0-9._-]+$/', $model)) {
 }
 
 // Build live knowledge base (gracefully falls back if DB is offline)
+// Skip heavy DDL/migration checks here to keep chat responses fast on shared hosts
 $pdo = null;
 try {
     $pdo = get_db(false);
-    ensure_portal_tables($pdo);
 } catch (Throwable $e) {
     $pdo = null;
 }
@@ -169,7 +167,7 @@ $transportErr = '';
 
 if (function_exists('curl_init')) {
     $ch = curl_init($endpoint);
-    curl_setopt_array($ch, [
+    $curlOpts = [
         CURLOPT_POST           => true,
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_HTTPHEADER     => [
@@ -177,9 +175,13 @@ if (function_exists('curl_init')) {
             'x-goog-api-key: ' . $apiKey,
         ],
         CURLOPT_POSTFIELDS     => $jsonBody,
-        CURLOPT_TIMEOUT        => 25,
-        CURLOPT_CONNECTTIMEOUT => 10,
-    ]);
+        CURLOPT_TIMEOUT        => 18,
+        CURLOPT_CONNECTTIMEOUT => 6,
+    ];
+    if (defined('CURLOPT_IPRESOLVE') && defined('CURL_IPRESOLVE_V4')) {
+        $curlOpts[CURLOPT_IPRESOLVE] = CURL_IPRESOLVE_V4;
+    }
+    curl_setopt_array($ch, $curlOpts);
     $responseBody = curl_exec($ch);
     $httpCode     = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     if ($responseBody === false) {
@@ -192,7 +194,7 @@ if (function_exists('curl_init')) {
             'method'        => 'POST',
             'header'        => "Content-Type: application/json\r\nx-goog-api-key: {$apiKey}\r\n",
             'content'       => $jsonBody,
-            'timeout'       => 25,
+            'timeout'       => 18,
             'ignore_errors' => true,
         ],
     ]);
@@ -207,13 +209,19 @@ if (function_exists('curl_init')) {
     }
 }
 
+$isDebug = in_array(strtolower(trim(env('APP_DEBUG', 'false'))), ['1', 'true', 'yes', 'on'], true);
+
 if ($responseBody === false) {
     error_log('[Leafs & Thread Chatbot] Transport error: ' . $transportErr);
     http_response_code(502);
-    echo json_encode([
+    $out = [
         'success' => false,
         'message' => 'Could not connect to the AI assistant right now. Please try again in a moment.',
-    ]);
+    ];
+    if ($isDebug && $transportErr !== '') {
+        $out['debug'] = $transportErr;
+    }
+    echo json_encode($out);
     exit;
 }
 
@@ -221,10 +229,14 @@ $decoded = json_decode((string)$responseBody, true);
 if (!is_array($decoded)) {
     error_log('[Leafs & Thread Chatbot] Invalid API response (HTTP ' . $httpCode . ')');
     http_response_code(502);
-    echo json_encode([
+    $out = [
         'success' => false,
         'message' => 'Received an unexpected response from the AI assistant. Please try again.',
-    ]);
+    ];
+    if ($isDebug) {
+        $out['debug'] = 'HTTP ' . $httpCode;
+    }
+    echo json_encode($out);
     exit;
 }
 
@@ -260,7 +272,7 @@ if (isset($decoded['candidates'][0]['content']['parts']) && is_array($decoded['c
 
 $reply = trim(implode("\n", $replyParts));
 if ($reply === '') {
-    $reply = "I'm the Leafs & Thread assistant, and I can only help with questions about our sustainable apparel, products, sizing, garment care, orders, and brand story. How can I assist you today?";
+    $reply = 'Sorry, I can only assist you with Leafs & Thread information — such as our sustainable katsa apparel, products, sizing, garment care, orders, shipping, and brand story. How can I help you with Leafs & Thread today?';
 }
 
 echo json_encode([
