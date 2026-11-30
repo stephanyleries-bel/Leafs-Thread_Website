@@ -115,16 +115,12 @@
 
           <aside class="hero-showcase" aria-label="Featured look">
             <div class="showcase-card">
-              <div class="showcase-tag">Featured Reel — KATSA Capsule</div>
+              <div class="showcase-tag">Product Trailer — KATSA Capsule</div>
               <div class="showcase-visual showcase-video-wrap">
-                <video class="hero-video" id="heroVideo" autoplay muted playsinline controls poster="../assets/products/katsa-shirt-front.jpg">
-                  <source src="../assets/media/commercial-1.mp4" type="video/mp4">
+                <video class="hero-video" id="heroVideo" autoplay muted loop playsinline controls preload="metadata" poster="../assets/products/katsa-shirt-front.jpg">
+                  <source src="../assets/media/product-trailer.mp4" type="video/mp4">
                   Your browser does not support embedded videos.
                 </video>
-              </div>
-              <div class="hero-reel-switcher" id="heroReelSwitcher" role="tablist" aria-label="Featured product reels">
-                <button type="button" class="reel-pill active" data-reel="0" role="tab" aria-selected="true">01 · Katsa Shirt</button>
-                <button type="button" class="reel-pill" data-reel="1" role="tab" aria-selected="false">02 · Statement Pants</button>
               </div>
               <div class="showcase-info">
                 <p class="showcase-kicker">Built for Sustainability · Wear the Change</p>
@@ -148,18 +144,6 @@
           <p class="eyebrow">Shop the Collection</p>
           <h2 class="section-title">KATSA <em>&amp;</em> Essentials</h2>
           <p class="section-lead">Everyday pieces made from rescued fabric, organic linen, and plant-based dyes — priced for real life.</p>
-          <div class="shop-header-actions">
-            <button type="button" class="btn-size-guide-pill" id="openSizeGuideShop" data-open-size-guide="top">
-              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-                <path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z"/>
-                <path d="m7.5 10.5 2 2"/>
-                <path d="m10.5 7.5 2 2"/>
-                <path d="m13.5 4.5 2 2"/>
-                <path d="m4.5 13.5 2 2"/>
-              </svg>
-              <span>Size Chart &amp; Fit Guide</span>
-            </button>
-          </div>
         </header>
 
         <div class="product-grid product-grid-three" id="productGrid">
@@ -212,12 +196,16 @@
       <div class="container">
         <div class="voice-banner">
           <div class="voice-left">
-            <div class="voice-pills" aria-hidden="true">
-              <span class="pill-green"></span>
-              <span class="pill-ochre"></span>
-              <span class="pill-green"></span>
+            <div class="voice-eyebrow-row">
+              <span class="voice-emblem" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                  <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/>
+                  <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+                </svg>
+              </span>
+              <span class="voice-rule" aria-hidden="true"></span>
+              <p class="voice-label">Leafs &amp; Thread · Brand Voice</p>
             </div>
-            <p class="voice-label">Leafs &amp; Thread · Brand Voice</p>
             <div class="voice-words" aria-label="Versatile, Upcycled, Purposeful">
               <span>VERSATILE,</span>
               <span><em>UPCYCLED,</em></span>

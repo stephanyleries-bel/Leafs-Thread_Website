@@ -2483,41 +2483,11 @@
     }
   }
 
-  /* ---------- Hero 2-Video Featured Reel ---------- */
+  /* ---------- Hero Product Trailer Autoplay ---------- */
   function setupHeroReel() {
     const video = $("#heroVideo");
-    const switcher = $("#heroReelSwitcher");
-    if (!video || !switcher) return;
-
-    const reels = [
-      { src: "../assets/media/commercial-1.mp4", poster: "../assets/products/katsa-shirt-front.jpg" },
-      { src: "../assets/media/commercial-2.mp4", poster: "../assets/products/katsa-pants-back.jpg" },
-    ];
-    const buttons = $$("[data-reel]", switcher);
-    let current = 0;
-
-    function playReel(index) {
-      current = (index + reels.length) % reels.length;
-      const reel = reels[current];
-      video.poster = reel.poster;
-      video.src = reel.src;
-      video.load();
-      video.play().catch(() => {});
-
-      buttons.forEach((btn, i) => {
-        const isActive = i === current;
-        btn.classList.toggle("active", isActive);
-        btn.setAttribute("aria-selected", String(isActive));
-      });
-    }
-
-    video.addEventListener("ended", () => playReel(current + 1));
-
-    switcher.addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-reel]");
-      if (!btn) return;
-      playReel(Number(btn.dataset.reel));
-    });
+    if (!video) return;
+    video.play().catch(() => {});
   }
 
   /* ---------- Load public GCash payment config from .env ---------- */

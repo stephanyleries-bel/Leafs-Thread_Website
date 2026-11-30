@@ -32,8 +32,9 @@ $adminEmail = (string)($_SESSION['admin_email'] ?? '');
 $adminRole  = (string)($_SESSION['admin_role'] ?? 'Manager');
 $isMainManager = false;
 
-$flashSuccess = '';
-$flashError   = '';
+$flashSuccess = (string)($_SESSION['admin_flash_success'] ?? '');
+$flashError   = (string)($_SESSION['admin_flash_error'] ?? '');
+unset($_SESSION['admin_flash_success'], $_SESSION['admin_flash_error']);
 
 $ART_OPTIONS = [
     'jacket'   => 'Utility Jacket',
@@ -721,6 +722,31 @@ try {
                 }
             }
         }
+
+        // Post/Redirect/Get (PRG) — prevents "Confirm Form Resubmission" & repeated toast on refresh
+        $actionAnchors = [
+            'approve_manager'          => '#applications',
+            'reject_manager'           => '#applications',
+            'add_product'              => '#products',
+            'update_product'           => '#products',
+            'update_variants'          => '#products',
+            'delete_product'           => '#products',
+            'update_shipping_settings' => '#vouchers',
+            'add_voucher'              => '#vouchers',
+            'toggle_voucher'           => '#vouchers',
+            'delete_voucher'           => '#vouchers',
+            'update_voucher'           => '#vouchers',
+            'update_order_status'      => '#orders',
+        ];
+        if ($flashSuccess !== '') {
+            $_SESSION['admin_flash_success'] = $flashSuccess;
+        }
+        if ($flashError !== '') {
+            $_SESSION['admin_flash_error'] = $flashError;
+        }
+        $anchor = $actionAnchors[$action] ?? '';
+        header('Location: admin.php' . $anchor, true, 303);
+        exit;
     }
 
     $products = $pdo->query('SELECT * FROM products ORDER BY id DESC')->fetchAll();
