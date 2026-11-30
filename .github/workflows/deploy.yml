@@ -22,6 +22,9 @@ jobs:
             SIZE=$(stat -c%s "$FILE")
             echo "Original size: $((SIZE / 1024 / 1024)) MB"
             if [ "$SIZE" -gt 9437184 ]; then
+              if ! command -v ffmpeg >/dev/null 2>&1; then
+                sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+              fi
               ffmpeg -y -i "$FILE" \
                 -vcodec libx264 -crf 28 -preset medium \
                 -vf "scale='min(1280,iw)':-2" \
