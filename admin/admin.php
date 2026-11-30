@@ -8,18 +8,15 @@
 
 declare(strict_types=1);
 
-session_set_cookie_params([
-    'httponly' => true,
-    'samesite' => 'Lax',
-]);
-session_start();
+require_once dirname(__DIR__) . '/config/db.php';
+
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+$sessionExpired = start_secure_session();
 
 if (empty($_SESSION['admin_id'])) {
-    header('Location: admin-auth.php?mode=login');
+    header('Location: admin-auth.php?mode=login' . ($sessionExpired ? '&expired=1' : ''));
     exit;
 }
-
-require_once dirname(__DIR__) . '/config/db.php';
 
 if (empty($_SESSION['csrf_token'])) {
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -927,7 +924,7 @@ try {
     }
 } catch (Throwable $e) {
     error_log('[Leafs & Thread] Admin dashboard error: ' . $e->getMessage());
-    $flashError = 'Database error: make sure MySQL is running and "leafs_and_thread_db" is imported.';
+    $flashError = 'Unable to load dashboard data right now. Please try again shortly.';
 }
 
 function h(string $value): string

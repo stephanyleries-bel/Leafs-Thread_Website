@@ -27,6 +27,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 }
 
 $raw  = file_get_contents('php://input');
+if (is_string($raw) && strlen($raw) > 16384) {
+    voucher_respond(413, ['success' => false, 'message' => 'Request payload is too large.']);
+}
 $data = json_decode($raw ?: '', true);
 
 if (!is_array($data)) {
@@ -48,6 +51,15 @@ if ($subtotal <= 0) {
 try {
     $pdo = get_db();
     ensure_portal_tables($pdo);
+
+    $rl = check_rate_limit($pdo, 'validate_voucher', 30, 600);
+    if (!$rl['allowed']) {
+        header('Retry-After: ' . $rl['retry_after']);
+        voucher_respond(429, [
+            'success' => false,
+            'message' => 'Too many voucher attempts. Please wait a few minutes and try again.',
+        ]);
+    }
 
     $eval = evaluate_voucher($pdo, $code, $subtotal, $shipping, $customerEmail, $customerMobile, null, $expectedScope);
 

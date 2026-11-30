@@ -36,6 +36,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 
 /* ---------- Parse JSON body ---------- */
 $raw = file_get_contents('php://input');
+if (is_string($raw) && strlen($raw) > 65536) {
+    respond(413, ['success' => false, 'message' => 'Request payload is too large.']);
+}
 $data = json_decode($raw ?: '', true);
 
 if (!is_array($data)) {
@@ -77,6 +80,16 @@ $CATALOGUE = [
 ];
 
 $pdo = get_db();
+
+$rl = check_rate_limit($pdo, 'place_order', 10, 900);
+if (!$rl['allowed']) {
+    header('Retry-After: ' . $rl['retry_after']);
+    respond(429, [
+        'success' => false,
+        'message' => 'Too many order attempts from your connection. Please wait a few minutes and try again.',
+    ]);
+}
+
 try {
     ensure_portal_tables($pdo);
     $prodRows = $pdo->query('SELECT sku, name, price, variants_json FROM products')->fetchAll();
@@ -364,8 +377,15 @@ try {
         ]);
     }
 
+    $trackingAlphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    $trackingAlphaMax = strlen($trackingAlphabet) - 1;
+
     for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
-        $trackingId = 'LT-' . random_int(10000, 99999);
+        $randCode = '';
+        for ($i = 0; $i < 8; $i++) {
+            $randCode .= $trackingAlphabet[random_int(0, $trackingAlphaMax)];
+        }
+        $trackingId = 'LT-' . $randCode;
 
         try {
             $stmt->execute([
@@ -410,8 +430,8 @@ try {
             $trackingId,
             $paymentMethod,
             number_format($serverTotal, 2),
-            count($normalizedItems),
-            count($normalizedItems) === 1 ? '' : 's'
+            count($cleanItems),
+            count($cleanItems) === 1 ? '' : 's'
         ),
     ]);
 } catch (Throwable $e) {

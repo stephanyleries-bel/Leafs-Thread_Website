@@ -1,0 +1,7 @@
+# Prevent script execution and directory listing in uploaded product images
+Options -Indexes
+
+<FilesMatch "\.(php|phtml|phar|php[0-9]|cgi|pl|py|sh|exe|html|htm|svg)$">
+    Require all denied
+</FilesMatch>
+

@@ -8,18 +8,15 @@
 
 declare(strict_types=1);
 
-session_set_cookie_params([
-    'httponly' => true,
-    'samesite' => 'Lax',
-]);
-session_start();
+require_once dirname(__DIR__) . '/config/db.php';
+
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+$sessionExpired = start_secure_session();
 
 if (empty($_SESSION['admin_id'])) {
-    header('Location: admin-auth.php?mode=login&next=audit-logs.php');
+    header('Location: admin-auth.php?mode=login&next=audit-logs.php' . ($sessionExpired ? '&expired=1' : ''));
     exit;
 }
-
-require_once dirname(__DIR__) . '/config/db.php';
 
 $adminId       = (int)$_SESSION['admin_id'];
 $adminName     = (string)($_SESSION['admin_name'] ?? 'Manager');

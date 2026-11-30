@@ -2773,6 +2773,60 @@ h1 em, h2 em, h3 em {
   gap: 1rem;
 }
 
+.password-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-field input {
+  width: 100%;
+  padding-right: 2.85rem;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 0.45rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2.15rem;
+  height: 2.15rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.18s var(--ease), background-color 0.18s var(--ease);
+}
+
+.password-toggle:hover,
+.password-toggle:focus-visible {
+  color: var(--primary-green);
+  background: rgba(75, 83, 32, 0.08);
+  outline: none;
+}
+
+.password-toggle .eye-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  display: block;
+}
+
+.password-toggle .eye-hide {
+  display: none;
+}
+
+.password-toggle.is-visible .eye-show {
+  display: none;
+}
+
+.password-toggle.is-visible .eye-hide {
+  display: block;
+}
+
 .auth-switch {
   text-align: center;
   font-size: 0.9rem;
@@ -2848,6 +2902,18 @@ h1 em, h2 em, h3 em {
   background: rgba(75, 83, 32, 0.10);
   border-color: rgba(75, 83, 32, 0.35);
   color: var(--primary-green);
+}
+
+.alert-warning {
+  background: rgba(212, 163, 115, 0.18);
+  border-color: rgba(181, 123, 66, 0.42);
+  color: #7A4B1E;
+}
+
+html.lt-dark-mode .alert-warning {
+  background: rgba(212, 163, 115, 0.14);
+  border-color: rgba(212, 163, 115, 0.38);
+  color: #E7C298;
 }
 
 /* ---------- Admin Dashboard (admin.php) ---------- */

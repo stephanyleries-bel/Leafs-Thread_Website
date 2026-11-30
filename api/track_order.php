@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
 require_once dirname(__DIR__) . '/config/db.php';
 
@@ -17,6 +18,56 @@ function track_respond(int $status, array $payload): void
     http_response_code($status);
     echo json_encode($payload, JSON_UNESCAPED_UNICODE);
     exit;
+}
+
+function mask_name(string $name): string
+{
+    $name = trim($name);
+    if ($name === '') {
+        return '—';
+    }
+    $parts = preg_split('/\s+/u', $name) ?: [];
+    $masked = [];
+    foreach ($parts as $idx => $part) {
+        $len = mb_strlen($part);
+        if ($len <= 1) {
+            $masked[] = $part . '••';
+        } elseif ($idx === 0 && $len >= 3) {
+            $masked[] = mb_substr($part, 0, 2) . '•••';
+        } else {
+            $masked[] = mb_substr($part, 0, 1) . '•••';
+        }
+    }
+    return implode(' ', $masked);
+}
+
+function mask_address(string $address): string
+{
+    $address = trim($address);
+    if ($address === '') {
+        return '—';
+    }
+    $parts = array_values(array_filter(array_map('trim', explode(',', $address)), static fn($p) => $p !== ''));
+    if (count($parts) >= 3) {
+        return '••••, ' . implode(', ', array_slice($parts, -2));
+    }
+    if (count($parts) === 2) {
+        return '••••, ' . $parts[1];
+    }
+    return '•••• (Address hidden for privacy)';
+}
+
+function mask_payment_ref(string $ref): string
+{
+    $ref = trim($ref);
+    if ($ref === '') {
+        return '';
+    }
+    $len = strlen($ref);
+    if ($len <= 4) {
+        return '••••';
+    }
+    return '••••' . substr($ref, -4);
 }
 
 function mask_mobile(string $mobile): string
@@ -41,16 +92,25 @@ function mask_email(string $email): string
 $rawId = trim((string)($_GET['tracking_id'] ?? ''));
 $cleanId = strtoupper(ltrim($rawId, '# '));
 
-if ($cleanId === '' || !preg_match('/^LT-\d{4,10}$/', $cleanId)) {
+if ($cleanId === '' || !preg_match('/^LT-[A-Z0-9]{4,12}$/', $cleanId)) {
     track_respond(422, [
         'success' => false,
-        'message' => 'Please enter a valid Tracking ID (e.g. LT-12345).',
+        'message' => 'Please enter a valid Tracking ID (e.g. LT-8K4P9M2Q or LT-12345).',
     ]);
 }
 
 try {
     $pdo = get_db();
     ensure_portal_tables($pdo);
+
+    $rl = check_rate_limit($pdo, 'track_order', 30, 600);
+    if (!$rl['allowed']) {
+        header('Retry-After: ' . $rl['retry_after']);
+        track_respond(429, [
+            'success' => false,
+            'message' => 'Too many tracking requests. Please wait a few minutes and try again.',
+        ]);
+    }
 
     $stmt = $pdo->prepare(
         'SELECT tracking_id, customer_name, customer_email, mobile_number, delivery_address,
@@ -97,12 +157,12 @@ try {
             'tracking_id'              => (string)$order['tracking_id'],
             'order_status'             => $status,
             'status_note'              => (string)($order['status_note'] ?? ''),
-            'customer_name'            => (string)$order['customer_name'],
+            'customer_name'            => mask_name((string)$order['customer_name']),
             'customer_email'           => mask_email((string)($order['customer_email'] ?? '')),
             'mobile_number'            => mask_mobile((string)$order['mobile_number']),
-            'delivery_address'         => (string)$order['delivery_address'],
+            'delivery_address'         => mask_address((string)$order['delivery_address']),
             'payment_method'           => (string)$order['payment_method'],
-            'payment_ref'              => (string)($order['gcash_reference'] ?? ''),
+            'payment_ref'              => mask_payment_ref((string)($order['gcash_reference'] ?? '')),
             'items'                    => $items,
             'subtotal'                 => $subtotal,
             'shipping'                 => $shipping,

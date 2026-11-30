@@ -12,6 +12,12 @@ ErrorDocument 404 /errors/404.php
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
+    # Force HTTPS in production (uncomment once SSL/HTTPS is active on your host)
+    # RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:\d+)?$ [NC]
+    # RewriteCond %{HTTPS} !=on
+    # RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+    # RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
     RewriteRule (^|/)\. - [F,L]
     RewriteRule ^(config|database|wp-admin|wp-login\.php|wp-content|xmlrpc\.php|phpinfo\.php|phpmyadmin|cgi-bin)(/|$) errors/403.php [L,NC]
 
@@ -24,4 +30,7 @@ ErrorDocument 404 /errors/404.php
     Header always set X-Content-Type-Options "nosniff"
     Header always set X-Frame-Options "SAMEORIGIN"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
+    Header always unset X-Powered-By
 </IfModule>

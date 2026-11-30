@@ -6,13 +6,10 @@
 
 declare(strict_types=1);
 
-session_set_cookie_params([
-    'httponly' => true,
-    'samesite' => 'Lax',
-]);
-session_start();
-
 require_once dirname(__DIR__) . '/config/db.php';
+
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+start_secure_session();
 
 $allowedNext = ['admin.php', 'audit-logs.php'];
 $rawNext = trim((string)($_GET['next'] ?? $_POST['next'] ?? ''));
@@ -29,11 +26,14 @@ if (empty($_SESSION['csrf_token'])) {
 }
 $csrfToken = $_SESSION['csrf_token'];
 
-$mode   = ($_GET['mode'] ?? $_POST['action'] ?? 'login') === 'signup' ? 'signup' : 'login';
-$error  = '';
-$notice = '';
+$mode    = ($_GET['mode'] ?? $_POST['action'] ?? 'login') === 'signup' ? 'signup' : 'login';
+$error   = '';
+$notice  = '';
+$warning = '';
 if (isset($_GET['logged_out'])) {
     $notice = 'You have been signed out safely.';
+} elseif (isset($_GET['expired'])) {
+    $warning = 'Your session expired due to inactivity. Please log in again.';
 } elseif (isset($_GET['revoked'])) {
     $error = 'Your manager access is no longer active. Please contact the Main Manager.';
 }
@@ -58,7 +58,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ensure_portal_tables($pdo);
 
             if ($mode === 'signup') {
-                if (mb_strlen($oldName) < 2) {
+                $rlSignup = check_rate_limit($pdo, 'admin_signup', 5, 3600);
+                if (!$rlSignup['allowed']) {
+                    $error = 'Too many sign-up attempts from your connection. Please try again later.';
+                } elseif (mb_strlen($oldName) < 2) {
                     $error = 'Please enter your full name (at least 2 characters).';
                 } elseif (!filter_var($oldEmail, FILTER_VALIDATE_EMAIL)) {
                     $error = 'Please enter a valid email address.';
@@ -108,7 +111,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
             } else {
-                if (!filter_var($oldEmail, FILTER_VALIDATE_EMAIL) || $password === '') {
+                $rlIp    = check_rate_limit($pdo, 'admin_login_ip', 10, 900);
+                $rlEmail = $oldEmail !== '' ? check_rate_limit($pdo, 'admin_login_email', 8, 900, $oldEmail) : ['allowed' => true, 'retry_after' => 0];
+                if (!$rlIp['allowed'] || !$rlEmail['allowed']) {
+                    $waitMins = max(1, (int)ceil(max($rlIp['retry_after'], $rlEmail['retry_after']) / 60));
+                    $error = 'Too many login attempts. Please wait about ' . $waitMins . ' minute' . ($waitMins === 1 ? '' : 's') . ' before trying again.';
+                } elseif (!filter_var($oldEmail, FILTER_VALIDATE_EMAIL) || $password === '') {
                     $error = 'Please enter your email address and password.';
                 } else {
                     $stmt = $pdo->prepare(
@@ -186,7 +194,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         } catch (Throwable $e) {
             error_log('[Leafs & Thread] Auth error: ' . $e->getMessage());
-            $error = 'Could not connect to the database. Make sure MySQL is running in XAMPP and "leafs_and_thread_db" exists.';
+            $error = 'Unable to connect right now. Please try again in a moment.';
         }
     }
 }
@@ -258,6 +266,10 @@ function h(string $value): string
           <div class="alert alert-success" role="status"><?= h($notice) ?></div>
         <?php endif; ?>
 
+        <?php if ($warning !== ''): ?>
+          <div class="alert alert-warning" role="status"><?= h($warning) ?></div>
+        <?php endif; ?>
+
         <?php if ($error !== ''): ?>
           <div class="alert alert-error" role="alert"><?= h($error) ?></div>
         <?php endif; ?>
@@ -277,7 +289,21 @@ function h(string $value): string
 
             <div class="form-group">
               <label for="loginPassword">Password <span class="req">*</span></label>
-              <input type="password" id="loginPassword" name="password" placeholder="Enter your password" autocomplete="current-password" required>
+              <div class="password-field">
+                <input type="password" id="loginPassword" name="password" placeholder="Enter your password" autocomplete="current-password" required>
+                <button type="button" class="password-toggle" data-toggle-password="loginPassword" aria-label="Show password" aria-pressed="false" title="Show password">
+                  <svg class="eye-icon eye-show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
+                  <svg class="eye-icon eye-hide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a21.8 21.8 0 0 1 5.06-5.94"/>
+                    <path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c6.5 0 10 7 10 7a21.8 21.8 0 0 1-3.17 4.49"/>
+                    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+                    <line x1="2" y1="2" x2="22" y2="22"/>
+                  </svg>
+                </button>
+              </div>
             </div>
 
             <button type="submit" class="btn btn-primary btn-block">Log In to Dashboard</button>
@@ -303,12 +329,40 @@ function h(string $value): string
 
             <div class="form-group">
               <label for="signupPassword">Password <span class="req">*</span></label>
-              <input type="password" id="signupPassword" name="password" placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required>
+              <div class="password-field">
+                <input type="password" id="signupPassword" name="password" placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required>
+                <button type="button" class="password-toggle" data-toggle-password="signupPassword" aria-label="Show password" aria-pressed="false" title="Show password">
+                  <svg class="eye-icon eye-show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
+                  <svg class="eye-icon eye-hide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a21.8 21.8 0 0 1 5.06-5.94"/>
+                    <path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c6.5 0 10 7 10 7a21.8 21.8 0 0 1-3.17 4.49"/>
+                    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+                    <line x1="2" y1="2" x2="22" y2="22"/>
+                  </svg>
+                </button>
+              </div>
             </div>
 
             <div class="form-group">
               <label for="signupConfirm">Confirm Password <span class="req">*</span></label>
-              <input type="password" id="signupConfirm" name="confirm_password" placeholder="Re-enter your password" autocomplete="new-password" minlength="8" required>
+              <div class="password-field">
+                <input type="password" id="signupConfirm" name="confirm_password" placeholder="Re-enter your password" autocomplete="new-password" minlength="8" required>
+                <button type="button" class="password-toggle" data-toggle-password="signupConfirm" aria-label="Show password" aria-pressed="false" title="Show password">
+                  <svg class="eye-icon eye-show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
+                  <svg class="eye-icon eye-hide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a21.8 21.8 0 0 1 5.06-5.94"/>
+                    <path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c6.5 0 10 7 10 7a21.8 21.8 0 0 1-3.17 4.49"/>
+                    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+                    <line x1="2" y1="2" x2="22" y2="22"/>
+                  </svg>
+                </button>
+              </div>
             </div>
 
             <button type="submit" class="btn btn-primary btn-block">Submit Manager Application</button>
@@ -323,8 +377,10 @@ function h(string $value): string
           <p class="auth-footer-label">Shopping as a customer? No login needed.</p>
           <a href="../pages/shop.html" class="auth-storefront-link">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-              <path d="M6 7h12l-1.2 12.2a2 2 0 0 1-2 1.8H9.2a2 2 0 0 1-2-1.8L6 7Z"/>
-              <path d="M9 9V6a3 3 0 0 1 6 0v3"/>
+              <path d="M3 9l1.5-5h15L21 9"/>
+              <path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/>
+              <path d="M5 12v8h14v-8"/>
+              <path d="M10 20v-5h4v5"/>
             </svg>
             <span>Continue to Storefront</span>
             <svg class="ui-icon ui-icon-forward" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -336,6 +392,24 @@ function h(string $value): string
       </div>
     </div>
   </main>
+
+  <script>
+    (function () {
+      document.querySelectorAll('[data-toggle-password]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var input = document.getElementById(btn.getAttribute('data-toggle-password'));
+          if (!input) return;
+          var showing = input.type === 'text';
+          input.type = showing ? 'password' : 'text';
+          btn.classList.toggle('is-visible', !showing);
+          btn.setAttribute('aria-pressed', String(!showing));
+          btn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+          btn.setAttribute('title', showing ? 'Show password' : 'Hide password');
+          input.focus();
+        });
+      });
+    })();
+  </script>
 
   <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js" defer></script>
   <script src="../assets/js/sienna-enhancements.js" defer></script>

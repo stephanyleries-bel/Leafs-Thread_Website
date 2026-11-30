@@ -69,6 +69,12 @@ function env(string $key, string $default = ''): string
 
 load_env(dirname(__DIR__) . '/.env');
 
+// Suppress PHP error display in production to avoid leaking paths or credentials
+$appDebug = in_array(strtolower(trim(env('APP_DEBUG', 'false'))), ['1', 'true', 'yes', 'on'], true);
+@ini_set('display_errors', $appDebug ? '1' : '0');
+@ini_set('display_startup_errors', $appDebug ? '1' : '0');
+@ini_set('log_errors', '1');
+
 // Keep PHP and MySQL timestamps aligned (defaults to Philippine Time)
 $appTimezone = env('APP_TIMEZONE', 'Asia/Manila');
 if ($appTimezone !== '' && @date_default_timezone_set($appTimezone) === false) {
@@ -120,7 +126,7 @@ function get_db(bool $jsonErrors = true): PDO
         }
         echo json_encode([
             'success' => false,
-            'message' => 'Database connection failed. Please make sure MySQL is running in XAMPP and the "' . $name . '" database exists.',
+            'message' => 'Service is temporarily unavailable. Please try again shortly.',
         ]);
         exit;
     }
@@ -262,6 +268,17 @@ function ensure_portal_tables(PDO $pdo): void
             KEY idx_audit_created (created_at),
             KEY idx_audit_category (category),
             KEY idx_audit_actor (actor_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+
+    // Rate Limits table (protects auth & public APIs from brute-force and spam)
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS rate_limits (
+            bucket_key VARCHAR(128) NOT NULL,
+            hits       INT UNSIGNED NOT NULL DEFAULT 1,
+            expires_at INT UNSIGNED NOT NULL,
+            PRIMARY KEY (bucket_key),
+            KEY idx_rate_expires (expires_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
     );
 
@@ -737,15 +754,89 @@ function get_shipping_settings(PDO $pdo): array
 }
 
 /**
- * Best-effort client IP address for audit trail records.
+ * Detects whether the current request arrived over HTTPS (including behind a reverse proxy).
+ */
+function is_https_request(): bool
+{
+    if (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off') {
+        return true;
+    }
+    if ((int)($_SERVER['SERVER_PORT'] ?? 0) === 443) {
+        return true;
+    }
+    $proto = strtolower(trim((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')));
+    if ($proto === 'https') {
+        return true;
+    }
+    $cfVisitor = (string)($_SERVER['HTTP_CF_VISITOR'] ?? '');
+    if ($cfVisitor !== '' && stripos($cfVisitor, '"https"') !== false) {
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Starts a hardened PHP session with Secure/HttpOnly/SameSite cookies and idle timeout.
+ * Returns true if an existing admin session was expired due to inactivity.
+ */
+function start_secure_session(int $idleTimeoutSeconds = 7200): bool
+{
+    if (session_status() === PHP_SESSION_NONE) {
+        @ini_set('session.use_only_cookies', '1');
+        @ini_set('session.use_strict_mode', '1');
+        session_set_cookie_params([
+            'lifetime' => 0,
+            'path'     => '/',
+            'secure'   => is_https_request(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+        session_start();
+    }
+
+    if (!empty($_SESSION['admin_id'])) {
+        $now = time();
+        $lastActivity = (int)($_SESSION['last_activity'] ?? 0);
+        if ($lastActivity > 0 && ($now - $lastActivity) > $idleTimeoutSeconds) {
+            $_SESSION = [];
+            if (ini_get('session.use_cookies')) {
+                $params = session_get_cookie_params();
+                setcookie(
+                    session_name(),
+                    '',
+                    $now - 42000,
+                    $params['path'],
+                    $params['domain'],
+                    $params['secure'],
+                    $params['httponly']
+                );
+            }
+            session_destroy();
+            return true;
+        }
+        $_SESSION['last_activity'] = $now;
+    }
+
+    return false;
+}
+
+/**
+ * Best-effort client IP address for audit trails and rate limiting.
+ * Only trusts proxy headers when TRUST_PROXY=true in .env to prevent IP spoofing.
  */
 function get_client_ip(): string
 {
-    $candidates = [
-        $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '',
-        $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '',
-        $_SERVER['REMOTE_ADDR'] ?? '',
-    ];
+    $trustProxy = in_array(strtolower(trim(env('TRUST_PROXY', 'false'))), ['1', 'true', 'yes', 'on'], true);
+    $candidates = $trustProxy
+        ? [
+            $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '',
+            $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '',
+            $_SERVER['REMOTE_ADDR'] ?? '',
+        ]
+        : [
+            $_SERVER['REMOTE_ADDR'] ?? '',
+        ];
+
     foreach ($candidates as $raw) {
         if (!is_string($raw) || trim($raw) === '') {
             continue;
@@ -756,6 +847,56 @@ function get_client_ip(): string
         }
     }
     return '';
+}
+
+/**
+ * Fixed-window MySQL rate limiter (works reliably on shared/free PHP hosts).
+ * Returns ['allowed' => bool, 'retry_after' => int].
+ */
+function check_rate_limit(PDO $pdo, string $bucket, int $maxAttempts, int $windowSeconds, ?string $identifier = null): array
+{
+    try {
+        ensure_portal_tables($pdo);
+
+        $idPart = $identifier !== null && $identifier !== '' ? $identifier : (get_client_ip() ?: 'unknown');
+        $key    = $bucket . ':' . hash('sha256', strtolower($idPart));
+        $now    = time();
+
+        // Periodically prune expired rate-limit entries (~2% of requests)
+        if (random_int(1, 50) === 1) {
+            $del = $pdo->prepare('DELETE FROM rate_limits WHERE expires_at < :now');
+            $del->execute([':now' => $now]);
+        }
+
+        $stmt = $pdo->prepare('SELECT hits, expires_at FROM rate_limits WHERE bucket_key = :k LIMIT 1');
+        $stmt->execute([':k' => $key]);
+        $row = $stmt->fetch();
+
+        if (!$row || (int)$row['expires_at'] <= $now) {
+            $newExp = $now + $windowSeconds;
+            $up = $pdo->prepare(
+                'INSERT INTO rate_limits (bucket_key, hits, expires_at)
+                 VALUES (:k, 1, :exp)
+                 ON DUPLICATE KEY UPDATE hits = 1, expires_at = VALUES(expires_at)'
+            );
+            $up->execute([':k' => $key, ':exp' => $newExp]);
+            return ['allowed' => true, 'retry_after' => 0];
+        }
+
+        $hits = (int)$row['hits'];
+        $exp  = (int)$row['expires_at'];
+
+        if ($hits >= $maxAttempts) {
+            return ['allowed' => false, 'retry_after' => max(1, $exp - $now)];
+        }
+
+        $inc = $pdo->prepare('UPDATE rate_limits SET hits = hits + 1 WHERE bucket_key = :k');
+        $inc->execute([':k' => $key]);
+        return ['allowed' => true, 'retry_after' => 0];
+    } catch (Throwable $e) {
+        error_log('[Leafs & Thread] Rate limit check failed: ' . $e->getMessage());
+        return ['allowed' => true, 'retry_after' => 0];
+    }
 }
 
 /**

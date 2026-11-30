@@ -2322,14 +2322,14 @@
     const cleaned = String(rawId || "").trim().replace(/^#/, "").toUpperCase();
 
     if (errEl) errEl.textContent = "";
-    if (!/^LT-\d{4,10}$/.test(cleaned)) {
-      if (errEl) errEl.textContent = "Please enter a valid Tracking ID (e.g. LT-12345).";
+    if (!/^LT-[A-Z0-9]{4,12}$/.test(cleaned)) {
+      if (errEl) errEl.textContent = "Please enter a valid Tracking ID (e.g. LT-8K4P9M2Q).";
       if (resultEl) resultEl.hidden = true;
       return;
     }
 
     if (window.location.protocol === "file:") {
-      if (errEl) errEl.textContent = "Please open the site through XAMPP (http://localhost/...) to track orders.";
+      if (errEl) errEl.textContent = "Order tracking is only available when hosted on a web server.";
       return;
     }
 
@@ -2350,7 +2350,7 @@
       }
       renderTrackedOrder(data.order);
     } catch (err) {
-      if (errEl) errEl.textContent = "Cannot reach the server right now. Make sure XAMPP is running.";
+      if (errEl) errEl.textContent = "Cannot reach the server right now. Please try again in a moment.";
       if (resultEl) resultEl.hidden = true;
     } finally {
       if (btn) {

@@ -5,15 +5,11 @@
 
 declare(strict_types=1);
 
-session_set_cookie_params([
-    'httponly' => true,
-    'samesite' => 'Lax',
-]);
-session_start();
+require_once dirname(__DIR__) . '/config/db.php';
+start_secure_session();
 
 if (!empty($_SESSION['admin_id'])) {
     try {
-        require_once dirname(__DIR__) . '/config/db.php';
         $pdo = get_db(false);
         log_audit_event($pdo, [
             'actor_id'    => (int)$_SESSION['admin_id'],
