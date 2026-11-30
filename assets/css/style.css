@@ -5380,6 +5380,8 @@ label {
     border: 1px solid var(--border-soft);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-sm);
+    box-sizing: border-box;
+    max-width: 100%;
   }
 
   .admin-table tbody tr:last-child {
@@ -5391,6 +5393,24 @@ label {
     padding: 0;
     border: none;
     min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .admin-table td code {
+    display: inline-block;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .admin-table .table-sub,
+  .admin-table .muted-cell {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .admin-table td::before {
@@ -5424,6 +5444,24 @@ label {
   /* Orders: Tracking ID & Total side by side at the top */
   .admin-table td[data-label="Tracking ID"] { order: 1; }
   .admin-table td[data-label="Total"] { order: 2; text-align: right; }
+
+  /* Manager Applications: Applicant & Status side by side at the top, full-width Email & Applied */
+  .managers-table td[data-label="Applicant"] { order: 1; }
+  .managers-table td[data-label="Status"] { order: 2; text-align: right; }
+  .managers-table td[data-label="Email"] {
+    order: 3;
+    grid-column: 1 / -1;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--border-soft);
+  }
+  .managers-table td[data-label="Applied"] {
+    order: 4;
+    grid-column: 1 / -1;
+  }
+  .managers-table td[data-label="Decision"] {
+    order: 5;
+    grid-column: 1 / -1;
+  }
 
   .admin-customer-cell {
     max-width: none;
@@ -6107,6 +6145,16 @@ html.lt-dark-mode .voucher-opt-detail {
   .voucher-table th,
   .voucher-table td {
     width: auto !important;
+  }
+
+  .voucher-table .voucher-code-pill {
+    max-width: 100%;
+  }
+
+  .voucher-table .voucher-code-pill code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .voucher-actions {
@@ -8050,6 +8098,19 @@ html.lt-dark-mode .sg-svg-pill {
   font-size: 0.9rem;
 }
 
+.muted-cell {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.audit-table small.muted-cell {
+  display: block;
+  margin-top: 0.22rem;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
 .audit-cat-pill {
   display: inline-flex;
   align-items: center;
@@ -8094,22 +8155,30 @@ html.lt-dark-mode .sg-svg-pill {
 }
 
 .audit-target-wrap {
-  margin-top: 0.25rem;
+  margin-top: 0.28rem;
+  max-width: 100%;
 }
 
 .audit-target-code {
   display: inline-block;
-  padding: 0.12rem 0.45rem;
+  max-width: 100%;
+  padding: 0.16rem 0.5rem;
   border-radius: 6px;
   background: rgba(75, 83, 32, 0.09);
   color: var(--text-main);
   font-size: 0.78rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  box-sizing: border-box;
 }
 
 .audit-details-cell {
   max-width: 380px;
   line-height: 1.45;
   font-size: 0.88rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .audit-ip-cell code {
@@ -8261,6 +8330,34 @@ a.audit-page-num:hover {
   .audit-filter-submit .btn {
     flex: 1;
     width: 100%;
+  }
+}
+
+@media (max-width: 960px) {
+  /* Audit Logs: balanced stacked cards */
+  .audit-table td[data-label="Date & Time"] {
+    order: 1;
+  }
+  .audit-table td[data-label="Category"] {
+    order: 2;
+    text-align: right;
+  }
+  .audit-table td[data-label="Actor"] {
+    order: 3;
+    grid-column: 1 / -1;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--border-soft);
+  }
+  .audit-table td[data-label="Action"] {
+    order: 4;
+    grid-column: 1 / -1;
+  }
+  .audit-table td[data-label="Details"] {
+    order: 5;
+    grid-column: 1 / -1;
+    max-width: none;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--border-soft);
   }
 }
 

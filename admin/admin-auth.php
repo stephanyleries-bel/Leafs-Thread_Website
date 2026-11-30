@@ -11,7 +11,7 @@ require_once dirname(__DIR__) . '/config/db.php';
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 start_secure_session();
 
-$allowedNext = ['admin.php', 'audit-logs.php', 'system-logs.php'];
+$allowedNext = ['admin.php', 'audit-logs.php'];
 $rawNext = trim((string)($_GET['next'] ?? $_POST['next'] ?? ''));
 $nextPage = in_array($rawNext, $allowedNext, true) ? $rawNext : 'admin.php';
 
