@@ -135,3 +135,17 @@ CREATE TABLE IF NOT EXISTS admin_password_resets (
   KEY idx_reset_email (email),
   KEY idx_reset_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS product_reviews (
+  id                INT UNSIGNED     NOT NULL AUTO_INCREMENT,
+  tracking_id       VARCHAR(20)      NOT NULL,
+  product_sku       VARCHAR(32)      NOT NULL,
+  customer_name     VARCHAR(150)     NOT NULL,
+  rating            TINYINT UNSIGNED NOT NULL,
+  comment           TEXT             NULL,
+  created_at        TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_review_order_product (tracking_id, product_sku),
+  KEY idx_reviews_sku (product_sku),
+  KEY idx_reviews_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

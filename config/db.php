@@ -142,6 +142,15 @@ function get_db(bool $jsonErrors = true): PDO
 }
 
 /**
+ * Bump this constant whenever a new table or column is added to ensure_portal_tables().
+ * When AUTO_MIGRATE=true, migrations run automatically ONCE per version bump, then skip
+ * on every subsequent request via a single fast primary-key lookup in store_settings.
+ */
+if (!defined('LT_SCHEMA_VERSION')) {
+    define('LT_SCHEMA_VERSION', '2026-12-03-reviews-v1');
+}
+
+/**
  * Ensures the admins and products tables exist and seeds default products once.
  */
 function ensure_portal_tables(PDO $pdo): void
@@ -156,6 +165,16 @@ function ensure_portal_tables(PDO $pdo): void
     $autoMigrate = in_array(strtolower(trim(env('AUTO_MIGRATE', 'true'))), ['1', 'true', 'yes', 'on'], true);
     if (!$autoMigrate) {
         return;
+    }
+
+    // Fast path: if this schema version was already applied, skip all DDL / SHOW checks
+    try {
+        $verStmt = $pdo->query("SELECT setting_value FROM store_settings WHERE setting_key = 'schema_version' LIMIT 1");
+        if ($verStmt && (string)$verStmt->fetchColumn() === LT_SCHEMA_VERSION) {
+            return;
+        }
+    } catch (Throwable $e) {
+        // store_settings table does not exist yet on a fresh database — proceed with migration
     }
 
     $pdo->exec(
@@ -314,6 +333,23 @@ function ensure_portal_tables(PDO $pdo): void
             PRIMARY KEY (id),
             KEY idx_reset_email (email),
             KEY idx_reset_expires (expires_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+
+    // Customer Product Reviews & Ratings table
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS product_reviews (
+            id            INT UNSIGNED     NOT NULL AUTO_INCREMENT,
+            tracking_id   VARCHAR(20)      NOT NULL,
+            product_sku   VARCHAR(32)      NOT NULL,
+            customer_name VARCHAR(150)     NOT NULL,
+            rating        TINYINT UNSIGNED NOT NULL,
+            comment       TEXT             NULL,
+            created_at    TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_review_order_product (tracking_id, product_sku),
+            KEY idx_reviews_sku (product_sku),
+            KEY idx_reviews_created (created_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
     );
 
@@ -593,6 +629,14 @@ function ensure_portal_tables(PDO $pdo): void
             ]);
         }
     }
+
+    // Record applied schema version so subsequent requests skip DDL checks until bumped
+    $saveVer = $pdo->prepare(
+        'INSERT INTO store_settings (setting_key, setting_value)
+         VALUES ("schema_version", :ver)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
+    );
+    $saveVer->execute([':ver' => LT_SCHEMA_VERSION]);
 }
 
 /**

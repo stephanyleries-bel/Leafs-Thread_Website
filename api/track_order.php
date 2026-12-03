@@ -151,6 +151,27 @@ try {
         $status = (($order['payment_method'] ?? '') === 'COD') ? 'confirmed' : 'pending_verification';
     }
 
+    // Load any product reviews already submitted for this order
+    $orderReviews = [];
+    try {
+        $revStmt = $pdo->prepare(
+            'SELECT product_sku, rating, COALESCE(comment, "") AS comment, created_at
+             FROM product_reviews
+             WHERE tracking_id = :tid'
+        );
+        $revStmt->execute([':tid' => (string)$order['tracking_id']]);
+        foreach ($revStmt->fetchAll() as $revRow) {
+            $orderReviews[(string)$revRow['product_sku']] = [
+                'product_sku' => (string)$revRow['product_sku'],
+                'rating'      => (int)$revRow['rating'],
+                'comment'     => (string)$revRow['comment'],
+                'created_at'  => (string)$revRow['created_at'],
+            ];
+        }
+    } catch (Throwable $revErr) {
+        // Non-fatal if reviews table is unavailable
+    }
+
     track_respond(200, [
         'success' => true,
         'order'   => [
@@ -174,6 +195,7 @@ try {
             'shipping_discount_amount' => $shippingDiscountAmount,
             'total_amount'             => (float)$order['total_amount'],
             'created_at'               => (string)$order['created_at'],
+            'reviews'                  => $orderReviews,
         ],
     ]);
 } catch (Throwable $e) {

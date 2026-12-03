@@ -434,8 +434,9 @@ function h(string $value): string
           <p class="auth-lead">Log in with an approved manager account, or apply for manager access (subject to Main Manager approval).</p>
         </div>
 
+        <?php $isLoginFlow = in_array($mode, ['login', 'forgot', 'reset'], true); ?>
         <div class="auth-tabs" role="tablist" aria-label="Manager authentication">
-          <a href="admin-auth.php?mode=login" class="auth-tab<?= $mode === 'login' ? ' active' : '' ?>" role="tab" aria-selected="<?= $mode === 'login' ? 'true' : 'false' ?>">Log In</a>
+          <a href="admin-auth.php?mode=login" class="auth-tab<?= $isLoginFlow ? ' active' : '' ?>" role="tab" aria-selected="<?= $isLoginFlow ? 'true' : 'false' ?>">Log In</a>
           <a href="admin-auth.php?mode=signup" class="auth-tab<?= $mode === 'signup' ? ' active' : '' ?>" role="tab" aria-selected="<?= $mode === 'signup' ? 'true' : 'false' ?>">Apply / Sign Up</a>
         </div>
 

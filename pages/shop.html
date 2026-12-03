@@ -666,6 +666,15 @@
           <p class="eyebrow">Guest Checkout</p>
           <h2 id="checkoutTitle">Complete Your <em>Order</em></h2>
           <p class="modal-lead">No account needed — just your delivery details.</p>
+          <div class="privacy-notice" role="note" aria-label="Data Privacy Act Notice">
+            <span class="privacy-notice-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                <path d="m9 12 2 2 4-4"/>
+              </svg>
+            </span>
+            <p class="privacy-notice-text">Your information is protected under the <strong>Data Privacy Act of 2012 (Republic Act No. 10173)</strong>. The information you provide will be kept confidential, used only for its intended purpose, and will not be shared without your consent.</p>
+          </div>
         </header>
 
         <form class="checkout-form" id="checkoutForm" novalidate>
@@ -983,6 +992,16 @@
 
         <div class="receipt-status-note" id="receiptStatusNote" hidden role="status"></div>
 
+        <!-- Post-Order Customer Rating & Review -->
+        <section class="order-review-section" id="confirmReviewSection" hidden aria-label="Rate your ordered products">
+          <div class="order-review-header">
+            <p class="eyebrow">Customer Feedback</p>
+            <h3>Rate Your <em>Products</em></h3>
+            <p class="order-review-lead">Share your thoughts about the items you ordered to help fellow eco-conscious shoppers.</p>
+          </div>
+          <div class="order-review-list" id="confirmReviewList"></div>
+        </section>
+
         <div class="confirm-actions">
           <button type="button" class="btn btn-primary" id="downloadReceiptBtn">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -1278,7 +1297,39 @@
             <div class="summary-row summary-total"><span>Total</span><span id="trackTotalOut"></span></div>
           </div>
         </div>
+
+        <!-- Order Tracker Customer Rating & Review -->
+        <section class="order-review-section" id="trackReviewSection" hidden aria-label="Rate your ordered products">
+          <div class="order-review-header">
+            <p class="eyebrow">Customer Feedback</p>
+            <h3>Rate Your <em>Products</em></h3>
+            <p class="order-review-lead">Leave a star rating and comment for any item in this order.</p>
+          </div>
+          <div class="order-review-list" id="trackReviewList"></div>
+        </section>
       </div>
+    </div>
+  </div>
+
+  <!-- ================= PRODUCT REVIEWS MODAL ================= -->
+  <div class="modal" id="reviewsModal" role="dialog" aria-modal="true" aria-labelledby="reviewsModalTitle" hidden>
+    <div class="modal-dialog reviews-dialog">
+      <button type="button" class="icon-btn modal-close" id="closeReviewsModal" aria-label="Close product reviews">&times;</button>
+
+      <header class="modal-header reviews-modal-header">
+        <p class="eyebrow">Verified Customer Reviews</p>
+        <h2 id="reviewsModalTitle">Product <em>Reviews</em></h2>
+        <div class="reviews-summary-bar" id="reviewsSummaryBar"></div>
+      </header>
+
+      <div class="reviews-modal-body" id="reviewsModalBody">
+        <p class="reviews-loading">Loading reviews…</p>
+      </div>
+
+      <footer class="reviews-modal-footer">
+        <p>Ordered this item? Use <strong>Track Order</strong> with your Tracking ID to leave a verified review.</p>
+        <button type="button" class="btn btn-outline btn-sm" id="reviewsOpenTrackBtn">Track Order &amp; Review</button>
+      </footer>
     </div>
   </div>
 

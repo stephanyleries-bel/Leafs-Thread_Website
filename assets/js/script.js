@@ -178,6 +178,8 @@
   let appliedItemVoucher = null;
   let appliedShippingVoucher = null;
   let publicVouchers = { item: [], shipping: [] };
+  let reviewSummaries = {};
+  const REVIEWS_ENDPOINT = "../api/api_reviews.php";
 
   function loadCart() {
     try {
@@ -352,6 +354,7 @@
 
       const allOut = SIZES.every((s) => getVariant(p, s).stock <= 0);
       const guideType = p.art === "trousers" || /\b(pants|trousers|bottom)\b/i.test(p.name) ? "bottom" : "top";
+      const ratingHTML = buildProductRatingHTML(p.id);
 
       return (
         '<article class="product-card" data-id="' + p.id + '">' +
@@ -362,6 +365,7 @@
         '<div class="product-body">' +
         '<span class="eco-tag">' + escapeHTML(p.tag) + "</span>" +
         '<h3 class="product-name">' + escapeHTML(p.name) + "</h3>" +
+        ratingHTML +
         '<p class="product-desc">' + escapeHTML(p.desc) + "</p>" +
         '<div class="size-header">' +
         '<p class="size-label" id="size-label-' + p.id + '">Select Size</p>' +
@@ -1655,6 +1659,13 @@
 
     el.checkoutView.hidden = true;
     el.confirmationView.hidden = false;
+    renderOrderReviewCards(
+      $("#confirmReviewSection"),
+      $("#confirmReviewList"),
+      order.id,
+      order.items,
+      {}
+    );
     $(".modal-dialog", el.modal).scrollTop = 0;
     if (el.downloadReceiptBtn) el.downloadReceiptBtn.focus();
     else el.continueShopping.focus();
@@ -2031,9 +2042,12 @@
       const qrLightbox = $("#qrLightbox");
       const trackModal = $("#trackModal");
       const sizeGuideModal = $("#sizeGuideModal");
+      const reviewsModal = $("#reviewsModal");
       if (qrLightbox && !qrLightbox.hidden) {
         qrLightbox.hidden = true;
         if (el.qrCode) el.qrCode.focus();
+      } else if (reviewsModal && !reviewsModal.hidden) {
+        closeReviewsModal();
       } else if (sizeGuideModal && !sizeGuideModal.hidden) {
         closeSizeGuide();
       } else if (trackModal && !trackModal.hidden) {
@@ -2046,12 +2060,36 @@
     // Sizing & Fit Guide triggers (delegated so dynamically rendered product cards also work)
     document.addEventListener("click", (e) => {
       const trigger = e.target.closest("[data-open-size-guide]");
-      if (!trigger) return;
-      e.preventDefault();
-      openSizeGuide(trigger.getAttribute("data-open-size-guide") || "top");
+      if (trigger) {
+        e.preventDefault();
+        openSizeGuide(trigger.getAttribute("data-open-size-guide") || "top");
+        return;
+      }
+      const revTrigger = e.target.closest("[data-open-reviews]");
+      if (revTrigger) {
+        e.preventDefault();
+        openReviewsModal(revTrigger.getAttribute("data-open-reviews") || "");
+      }
     });
 
     setupSizeGuide();
+
+    // Product Reviews modal
+    const closeReviewsBtn = $("#closeReviewsModal");
+    const reviewsModal = $("#reviewsModal");
+    const reviewsOpenTrackBtn = $("#reviewsOpenTrackBtn");
+    if (closeReviewsBtn) closeReviewsBtn.addEventListener("click", closeReviewsModal);
+    if (reviewsModal) {
+      reviewsModal.addEventListener("click", (e) => {
+        if (e.target === reviewsModal) closeReviewsModal();
+      });
+    }
+    if (reviewsOpenTrackBtn) {
+      reviewsOpenTrackBtn.addEventListener("click", () => {
+        closeReviewsModal();
+        openTrackOrder();
+      });
+    }
 
     // Guest Order Tracker
     const openTrackBtn = $("#openTrackOrder");
@@ -2486,7 +2524,334 @@
     }
     $("#trackTotalOut").textContent = peso(order.total_amount || 0);
 
+    const trackRevSection = $("#trackReviewSection");
+    const trackRevList = $("#trackReviewList");
+    if (status === "rejected") {
+      if (trackRevSection) trackRevSection.hidden = true;
+    } else {
+      renderOrderReviewCards(
+        trackRevSection,
+        trackRevList,
+        order.tracking_id,
+        items,
+        order.reviews || {}
+      );
+    }
+
     if (resultEl) resultEl.hidden = false;
+  }
+
+  /* ---------- Customer Ratings & Reviews ---------- */
+  let reviewsLastFocused = null;
+
+  function renderStaticStars(avg) {
+    const rounded = Math.round(Number(avg) || 0);
+    let out = '<span class="rating-stars" aria-hidden="true">';
+    for (let i = 1; i <= 5; i++) {
+      out += '<span class="rating-star' + (i <= rounded ? " is-filled" : "") + '">★</span>';
+    }
+    out += "</span>";
+    return out;
+  }
+
+  function buildProductRatingHTML(sku) {
+    const s = reviewSummaries[sku] || { avg_rating: 0, review_count: 0 };
+    const count = Number(s.review_count) || 0;
+    const avg = Number(s.avg_rating) || 0;
+    const label =
+      count > 0
+        ? avg.toFixed(1) + " out of 5 from " + count + (count === 1 ? " review" : " reviews")
+        : "No reviews yet — click to view";
+
+    return (
+      '<button type="button" class="product-rating-btn" data-open-reviews="' + escapeHTML(sku) + '" aria-label="' + escapeHTML(label) + '">' +
+      renderStaticStars(count > 0 ? avg : 0) +
+      (count > 0
+        ? '<span class="product-rating-score">' + avg.toFixed(1) + '</span>' +
+          '<span class="product-rating-count">(' + count + " " + (count === 1 ? "review" : "reviews") + ")</span>"
+        : '<span class="product-rating-empty">No reviews yet</span>') +
+      "</button>"
+    );
+  }
+
+  function updateProductCardRating(sku) {
+    const card = el.productGrid && el.productGrid.querySelector('.product-card[data-id="' + CSS.escape(sku) + '"]');
+    if (!card) return;
+    const oldBtn = card.querySelector(".product-rating-btn");
+    if (!oldBtn) return;
+    const wrap = document.createElement("div");
+    wrap.innerHTML = buildProductRatingHTML(sku);
+    const nextBtn = wrap.firstElementChild;
+    if (nextBtn) oldBtn.replaceWith(nextBtn);
+  }
+
+  async function loadReviewSummaries() {
+    if (window.location.protocol === "file:") return;
+    try {
+      const res = await fetch(REVIEWS_ENDPOINT, { headers: { Accept: "application/json" } });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.success === true && data.summaries && typeof data.summaries === "object") {
+        reviewSummaries = data.summaries;
+      }
+    } catch (e) {
+      /* keep empty summaries if offline */
+    }
+  }
+
+  function renderOrderReviewCards(sectionEl, listEl, trackingId, items, existingReviews) {
+    if (!sectionEl || !listEl) return;
+    const cleanTid = String(trackingId || "").replace(/^#/, "").trim().toUpperCase();
+    const list = Array.isArray(items) ? items : [];
+    // Deduplicate by product SKU so each ordered product has one review card
+    const seen = new Set();
+    const uniqueItems = [];
+    for (const it of list) {
+      const sku = String((it && it.id) || "").trim();
+      if (!sku || seen.has(sku)) continue;
+      seen.add(sku);
+      const prod = findProduct(sku);
+      uniqueItems.push({
+        sku: sku,
+        name: (it && it.name) || (prod && prod.name) || sku,
+      });
+    }
+
+    if (!cleanTid || uniqueItems.length === 0 || window.location.protocol === "file:") {
+      sectionEl.hidden = true;
+      listEl.innerHTML = "";
+      return;
+    }
+
+    sectionEl.hidden = false;
+    listEl.innerHTML = "";
+
+    uniqueItems.forEach((item) => {
+      const existing = existingReviews && existingReviews[item.sku];
+      const card = document.createElement("div");
+      card.className = "order-review-card" + (existing ? " is-submitted" : "");
+
+      if (existing) {
+        card.innerHTML = buildSubmittedReviewCardHTML(item.name, existing.rating, existing.comment);
+        listEl.appendChild(card);
+        return;
+      }
+
+      let selectedRating = 0;
+
+      card.innerHTML =
+        '<div class="order-review-top">' +
+        '<strong class="order-review-product">' + escapeHTML(item.name) + "</strong>" +
+        '<div class="star-picker" role="radiogroup" aria-label="Rating for ' + escapeHTML(item.name) + '">' +
+        [1, 2, 3, 4, 5]
+          .map(
+            (n) =>
+              '<button type="button" class="star-pick-btn" data-star="' + n + '" aria-label="' + n + " " + (n === 1 ? "star" : "stars") + '" aria-checked="false" role="radio">★</button>'
+          )
+          .join("") +
+        '<span class="star-picker-hint" data-star-hint>Tap to rate</span>' +
+        "</div>" +
+        "</div>" +
+        '<textarea class="order-review-comment" rows="2" maxlength="1000" placeholder="Share your thoughts on fit, fabric, or quality (optional)…"></textarea>' +
+        '<div class="order-review-footer">' +
+        '<small class="order-review-error" role="alert"></small>' +
+        '<button type="button" class="btn btn-primary btn-sm order-review-submit">Submit Review</button>' +
+        "</div>";
+
+      const starBtns = $$(".star-pick-btn", card);
+      const hintEl = $("[data-star-hint]", card);
+      const commentEl = $(".order-review-comment", card);
+      const errorEl = $(".order-review-error", card);
+      const submitBtn = $(".order-review-submit", card);
+      const ratingLabels = ["", "Poor", "Fair", "Good", "Very Good", "Excellent"];
+
+      const paintStars = (val) => {
+        starBtns.forEach((b) => {
+          const n = Number(b.dataset.star);
+          b.classList.toggle("is-active", n <= val);
+          b.setAttribute("aria-checked", String(n === selectedRating));
+        });
+        if (hintEl) {
+          hintEl.textContent = val > 0 ? val + "/5 · " + ratingLabels[val] : "Tap to rate";
+        }
+      };
+
+      starBtns.forEach((btn) => {
+        const n = Number(btn.dataset.star);
+        btn.addEventListener("mouseenter", () => paintStars(n));
+        btn.addEventListener("mouseleave", () => paintStars(selectedRating));
+        btn.addEventListener("click", () => {
+          selectedRating = n;
+          if (errorEl) errorEl.textContent = "";
+          paintStars(selectedRating);
+        });
+      });
+
+      submitBtn.addEventListener("click", async () => {
+        if (errorEl) errorEl.textContent = "";
+        if (selectedRating < 1 || selectedRating > 5) {
+          if (errorEl) errorEl.textContent = "Please choose a star rating (1–5) first.";
+          return;
+        }
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Submitting…";
+        try {
+          const res = await fetch(REVIEWS_ENDPOINT, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({
+              tracking_id: cleanTid,
+              product_sku: item.sku,
+              rating: selectedRating,
+              comment: commentEl ? commentEl.value.trim() : "",
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.success) {
+            if (errorEl) errorEl.textContent = (data && data.message) || "Could not submit review. Please try again.";
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Submit Review";
+            return;
+          }
+          if (data.summary) {
+            reviewSummaries[item.sku] = data.summary;
+            updateProductCardRating(item.sku);
+          }
+          card.classList.add("is-submitted");
+          card.innerHTML = buildSubmittedReviewCardHTML(
+            item.name,
+            selectedRating,
+            commentEl ? commentEl.value.trim() : ""
+          );
+          showToast("Thank you for rating " + item.name + "!");
+        } catch (err) {
+          if (errorEl) errorEl.textContent = "Network error. Please try again.";
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Submit Review";
+        }
+      });
+
+      listEl.appendChild(card);
+    });
+  }
+
+  function buildSubmittedReviewCardHTML(productName, rating, comment) {
+    return (
+      '<div class="order-review-done">' +
+      '<div class="order-review-top">' +
+      '<strong class="order-review-product">' + escapeHTML(productName) + "</strong>" +
+      '<span class="order-review-badge">Reviewed · ' + renderStaticStars(rating) + " <strong>" + Number(rating) + "/5</strong></span>" +
+      "</div>" +
+      (comment ? '<p class="order-review-saved-comment">“' + escapeHTML(comment) + '”</p>' : "") +
+      '<p class="order-review-thanks">Thank you for your feedback!</p>' +
+      "</div>"
+    );
+  }
+
+  async function openReviewsModal(sku) {
+    const modal = $("#reviewsModal");
+    const titleEl = $("#reviewsModalTitle");
+    const summaryBar = $("#reviewsSummaryBar");
+    const bodyEl = $("#reviewsModalBody");
+    if (!modal || !sku) return;
+
+    const product = findProduct(sku);
+    reviewsLastFocused = document.activeElement;
+    if (titleEl) {
+      titleEl.innerHTML = escapeHTML(product ? product.name : "Product") + " <em>Reviews</em>";
+    }
+    if (summaryBar) summaryBar.innerHTML = "";
+    if (bodyEl) bodyEl.innerHTML = '<p class="reviews-loading">Loading customer reviews…</p>';
+
+    modal.hidden = false;
+    setPageScrollLock(true);
+    const closeBtn = $("#closeReviewsModal");
+    if (closeBtn) closeBtn.focus();
+
+    if (window.location.protocol === "file:") {
+      if (bodyEl) bodyEl.innerHTML = '<p class="reviews-empty">Customer reviews are available when the store is running on the web server.</p>';
+      return;
+    }
+
+    try {
+      const res = await fetch(REVIEWS_ENDPOINT + "?product_sku=" + encodeURIComponent(sku), {
+        headers: { Accept: "application/json" },
+      });
+      const data = await res.json();
+      if (!res.ok || !data || data.success !== true) {
+        if (bodyEl) bodyEl.innerHTML = '<p class="reviews-empty">Could not load reviews right now.</p>';
+        return;
+      }
+
+      const summary = data.summary || { avg_rating: 0, review_count: 0 };
+      reviewSummaries[sku] = summary;
+      updateProductCardRating(sku);
+
+      if (summaryBar) {
+        if (summary.review_count > 0) {
+          summaryBar.innerHTML =
+            renderStaticStars(summary.avg_rating) +
+            '<strong>' + Number(summary.avg_rating).toFixed(1) + ' / 5.0</strong>' +
+            '<span>(' + summary.review_count + " verified " + (summary.review_count === 1 ? "review" : "reviews") + ")</span>";
+        } else {
+          summaryBar.innerHTML = "<span>No verified reviews yet</span>";
+        }
+      }
+
+      const reviews = Array.isArray(data.reviews) ? data.reviews : [];
+      if (reviews.length === 0) {
+        if (bodyEl) {
+          bodyEl.innerHTML =
+            '<div class="reviews-empty">' +
+            "<p>No customer reviews for this item yet.</p>" +
+            "<small>Be the first to share your thoughts after placing an order!</small>" +
+            "</div>";
+        }
+        return;
+      }
+
+      if (bodyEl) {
+        bodyEl.innerHTML =
+          '<ul class="reviews-list">' +
+          reviews
+            .map((r) => {
+              const dateStr = r.created_at
+                ? new Date(r.created_at.replace(" ", "T")).toLocaleDateString("en-PH", {
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                  })
+                : "";
+              return (
+                '<li class="review-item">' +
+                '<div class="review-item-head">' +
+                '<div class="review-author-wrap">' +
+                '<strong class="review-author">' + escapeHTML(r.customer_name || "Verified Customer") + "</strong>" +
+                '<span class="review-verified-pill">Verified Order</span>' +
+                "</div>" +
+                '<span class="review-date">' + escapeHTML(dateStr) + "</span>" +
+                "</div>" +
+                '<div class="review-item-stars">' + renderStaticStars(r.rating) + " <span>" + Number(r.rating) + ".0</span></div>" +
+                (r.comment ? '<p class="review-item-comment">' + escapeHTML(r.comment) + "</p>" : "") +
+                "</li>"
+              );
+            })
+            .join("") +
+          "</ul>";
+      }
+    } catch (err) {
+      if (bodyEl) bodyEl.innerHTML = '<p class="reviews-empty">Cannot reach the server right now. Please try again.</p>';
+    }
+  }
+
+  function closeReviewsModal() {
+    const modal = $("#reviewsModal");
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    setPageScrollLock(false);
+    if (reviewsLastFocused && typeof reviewsLastFocused.focus === "function") {
+      reviewsLastFocused.focus();
+    }
   }
 
   /* ---------- Load live products from MySQL ---------- */
@@ -2569,7 +2934,7 @@
   /* ---------- Init ---------- */
   async function init() {
     el.year.textContent = new Date().getFullYear();
-    await Promise.all([loadProductsFromServer(), loadPaymentConfig(), loadPublicVouchers()]);
+    await Promise.all([loadProductsFromServer(), loadPaymentConfig(), loadPublicVouchers(), loadReviewSummaries()]);
     renderProducts();
     renderCart();
     buildQR();
