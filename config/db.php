@@ -152,6 +152,12 @@ function ensure_portal_tables(PDO $pdo): void
     }
     $checked = true;
 
+    // Allow disabling per-request schema checks in production (AUTO_MIGRATE=false)
+    $autoMigrate = in_array(strtolower(trim(env('AUTO_MIGRATE', 'true'))), ['1', 'true', 'yes', 'on'], true);
+    if (!$autoMigrate) {
+        return;
+    }
+
     $pdo->exec(
         'CREATE TABLE IF NOT EXISTS admins (
             id            INT UNSIGNED  NOT NULL AUTO_INCREMENT,
@@ -201,6 +207,9 @@ function ensure_portal_tables(PDO $pdo): void
         }
         if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'shipping_discount_amount'")->fetch()) {
             $pdo->exec('ALTER TABLE orders ADD COLUMN shipping_discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0.00 AFTER shipping_voucher_code');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'archived_at'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN archived_at DATETIME NULL DEFAULT NULL AFTER created_at, ADD KEY idx_orders_archived (archived_at)');
         }
     }
 
@@ -291,11 +300,33 @@ function ensure_portal_tables(PDO $pdo): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
     );
 
+    // Manager Password Reset OTP table
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS admin_password_resets (
+            id          INT UNSIGNED     NOT NULL AUTO_INCREMENT,
+            admin_id    INT UNSIGNED     NOT NULL,
+            email       VARCHAR(190)     NOT NULL,
+            otp_hash    VARCHAR(255)     NOT NULL,
+            attempts    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+            expires_at  DATETIME         NOT NULL,
+            used_at     DATETIME         NULL,
+            created_at  TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY idx_reset_email (email),
+            KEY idx_reset_expires (expires_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+
     // Sync Main Manager account(s) from .env so they are always approved and active
-    // Supports comma-separated lists in MAIN_ADMIN_EMAIL and MAIN_ADMIN_NAME
+    // Supports comma-separated lists in MAIN_ADMIN_EMAIL and MAIN_ADMIN_NAME.
+    // Prefers MAIN_ADMIN_PASSWORD_HASH (bcrypt/argon2) over plaintext MAIN_ADMIN_PASSWORD.
     $rawMainEmails = env('MAIN_ADMIN_EMAIL', '');
+    $mainPassHash  = trim(env('MAIN_ADMIN_PASSWORD_HASH', ''));
     $mainPass      = env('MAIN_ADMIN_PASSWORD', '');
     $rawMainNames  = env('MAIN_ADMIN_NAME', 'Main Manager');
+
+    // Validate hash format if MAIN_ADMIN_PASSWORD_HASH is provided
+    $useEnvHash = ($mainPassHash !== '' && (password_get_info($mainPassHash)['algo'] ?? null) !== null);
 
     $mainEmails = array_values(array_filter(
         array_map(static fn(string $e): string => strtolower(trim($e)), explode(',', $rawMainEmails)),
@@ -303,16 +334,34 @@ function ensure_portal_tables(PDO $pdo): void
     ));
     $mainNames = array_values(array_map(static fn(string $n): string => trim($n), explode(',', $rawMainNames)));
 
-    if (!empty($mainEmails) && $mainPass !== '') {
+    if (!empty($mainEmails) && ($useEnvHash || $mainPass !== '')) {
+        // Track .env credential signature so OTP password resets aren't overwritten
+        // unless the credential in .env is actually changed.
+        $credSource  = $useEnvHash ? ('hash:' . $mainPassHash) : ('plain:' . $mainPass);
+        $envPassSig  = hash_hmac('sha256', $credSource, 'lt-main-admin-sig-v2:' . env('DB_NAME', 'leafs_and_thread_db'));
+        $legacySig   = !$useEnvHash ? hash('sha256', $mainPass) : '';
+        $sigRow      = $pdo->query("SELECT setting_value FROM store_settings WHERE setting_key = 'main_admin_pass_sig' LIMIT 1")->fetch();
+        $storedSig   = $sigRow ? (string)($sigRow['setting_value'] ?? '') : '';
+
+        $matchedLegacy  = ($legacySig !== '' && $storedSig !== '' && hash_equals($legacySig, $storedSig));
+        $envPassChanged = ($storedSig === '' || (!hash_equals($envPassSig, $storedSig) && !$matchedLegacy));
+
         $checkMain = $pdo->prepare('SELECT id, full_name, password_hash, role, status FROM admins WHERE email = :email LIMIT 1');
         $insMain = $pdo->prepare(
             'INSERT INTO admins (full_name, email, password_hash, role, status)
              VALUES (:full_name, :email, :password_hash, "Main Manager", "approved")'
         );
-        $updMain = $pdo->prepare(
+        $updMainWithPass = $pdo->prepare(
             'UPDATE admins
              SET full_name = :full_name,
                  password_hash = :password_hash,
+                 role = "Main Manager",
+                 status = "approved"
+             WHERE id = :id'
+        );
+        $updMainMetaOnly = $pdo->prepare(
+            'UPDATE admins
+             SET full_name = :full_name,
                  role = "Main Manager",
                  status = "approved"
              WHERE id = :id'
@@ -332,22 +381,39 @@ function ensure_portal_tables(PDO $pdo): void
                 $insMain->execute([
                     ':full_name'     => $safeName,
                     ':email'         => $safeEmail,
-                    ':password_hash' => password_hash($mainPass, PASSWORD_DEFAULT),
+                    ':password_hash' => $useEnvHash ? $mainPassHash : password_hash($mainPass, PASSWORD_DEFAULT),
                 ]);
             } else {
-                $needsUpdate = ($existingMain['role'] !== 'Main Manager')
+                $metaNeedsUpdate = ($existingMain['role'] !== 'Main Manager')
                     || ($existingMain['status'] !== 'approved')
-                    || ((string)($existingMain['full_name'] ?? '') !== $safeName)
-                    || !password_verify($mainPass, (string)$existingMain['password_hash']);
+                    || ((string)($existingMain['full_name'] ?? '') !== $safeName);
 
-                if ($needsUpdate) {
-                    $updMain->execute([
+                $passDiffers = $useEnvHash
+                    ? !hash_equals((string)$existingMain['password_hash'], $mainPassHash)
+                    : !password_verify($mainPass, (string)$existingMain['password_hash']);
+
+                if ($envPassChanged && $passDiffers) {
+                    $updMainWithPass->execute([
                         ':full_name'     => $safeName,
-                        ':password_hash' => password_hash($mainPass, PASSWORD_DEFAULT),
+                        ':password_hash' => $useEnvHash ? $mainPassHash : password_hash($mainPass, PASSWORD_DEFAULT),
                         ':id'            => (int)$existingMain['id'],
+                    ]);
+                } elseif ($metaNeedsUpdate) {
+                    $updMainMetaOnly->execute([
+                        ':full_name' => $safeName,
+                        ':id'        => (int)$existingMain['id'],
                     ]);
                 }
             }
+        }
+
+        if ($envPassChanged || $matchedLegacy) {
+            $saveSig = $pdo->prepare(
+                'INSERT INTO store_settings (setting_key, setting_value)
+                 VALUES ("main_admin_pass_sig", :sig)
+                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
+            );
+            $saveSig->execute([':sig' => $envPassSig]);
         }
     }
 
@@ -805,7 +871,7 @@ function is_https_request(): bool
  * Starts a hardened PHP session with Secure/HttpOnly/SameSite cookies and idle timeout.
  * Returns true if an existing admin session was expired due to inactivity.
  */
-function start_secure_session(int $idleTimeoutSeconds = 7200): bool
+function start_secure_session(int $idleTimeoutSeconds = 7200, bool $touchActivity = true): bool
 {
     if (session_status() === PHP_SESSION_NONE) {
         @ini_set('session.use_only_cookies', '1');
@@ -840,7 +906,9 @@ function start_secure_session(int $idleTimeoutSeconds = 7200): bool
             session_destroy();
             return true;
         }
-        $_SESSION['last_activity'] = $now;
+        if ($touchActivity) {
+            $_SESSION['last_activity'] = $now;
+        }
     }
 
     return false;

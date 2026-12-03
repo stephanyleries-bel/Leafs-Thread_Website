@@ -1571,6 +1571,7 @@
           dateStyle: "medium",
           timeStyle: "short",
         }),
+        emailSent: Boolean(result.email_sent),
       };
 
       lastConfirmedOrder = order;
@@ -1640,8 +1641,16 @@
     $("#confirmTotal").textContent = peso(order.totals.total);
 
     if (el.receiptStatusNote) {
-      el.receiptStatusNote.hidden = true;
-      el.receiptStatusNote.textContent = "";
+      if (order.emailSent && order.email) {
+        el.receiptStatusNote.textContent =
+          "Order confirmation email sent to " +
+          order.email +
+          " — please check your inbox (or spam folder).";
+        el.receiptStatusNote.hidden = false;
+      } else {
+        el.receiptStatusNote.hidden = true;
+        el.receiptStatusNote.textContent = "";
+      }
     }
 
     el.checkoutView.hidden = true;
@@ -1777,10 +1786,17 @@
 
   function handleEmailReceipt() {
     if (!lastConfirmedOrder || !el.receiptStatusNote) return;
-    el.receiptStatusNote.textContent =
-      "Email receipt queued for " +
-      lastConfirmedOrder.email +
-      " — live email delivery will activate once Gmail SMTP is configured in .env.";
+    if (lastConfirmedOrder.emailSent) {
+      el.receiptStatusNote.textContent =
+        "Order confirmation email was already sent to " +
+        lastConfirmedOrder.email +
+        ". Please check your inbox (or spam folder).";
+    } else {
+      el.receiptStatusNote.textContent =
+        "We couldn't send the email receipt to " +
+        lastConfirmedOrder.email +
+        " right now — you can still download or print your receipt above.";
+    }
     el.receiptStatusNote.hidden = false;
   }
 
@@ -2526,6 +2542,20 @@
       if (data.free_shipping_min != null && !Number.isNaN(Number(data.free_shipping_min))) {
         shippingConfig.freeMin = Math.max(0, Number(data.free_shipping_min));
       }
+    } catch (e) {
+      /* keep fallback display if offline */
+    } finally {
+      const aboutVal = $("#aboutFreeShippingValue");
+      const aboutLbl = $("#aboutFreeShippingLabel");
+      if (aboutVal) {
+        if (shippingConfig.freeMin > 0) {
+          aboutVal.textContent = pesoShort(shippingConfig.freeMin);
+          if (aboutLbl) aboutLbl.textContent = "Free shipping minimum";
+        } else {
+          aboutVal.textContent = pesoShort(shippingConfig.ph);
+          if (aboutLbl) aboutLbl.textContent = "PH standard shipping";
+        }
+      }
       const drawerNote = $(".drawer-note");
       if (drawerNote) {
         drawerNote.textContent =
@@ -2533,8 +2563,6 @@
             ? "Shipping: " + pesoShort(shippingConfig.ph) + " (PH) · " + pesoShort(shippingConfig.intl) + " (Intl). Free delivery on orders " + pesoShort(shippingConfig.freeMin) + " and up."
             : "Shipping: " + pesoShort(shippingConfig.ph) + " (Philippines) · " + pesoShort(shippingConfig.intl) + " (International).";
       }
-    } catch (e) {
-      /* keep fallback display if offline */
     }
   }
 

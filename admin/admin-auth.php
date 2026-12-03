@@ -7,6 +7,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/config/db.php';
+require_once dirname(__DIR__) . '/config/mailer.php';
 
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 start_secure_session();
@@ -26,7 +27,16 @@ if (empty($_SESSION['csrf_token'])) {
 }
 $csrfToken = $_SESSION['csrf_token'];
 
-$mode    = ($_GET['mode'] ?? $_POST['action'] ?? 'login') === 'signup' ? 'signup' : 'login';
+$rawMode = (string)($_GET['mode'] ?? $_POST['action'] ?? 'login');
+$modeMap = [
+    'login'         => 'login',
+    'signup'        => 'signup',
+    'forgot'        => 'forgot',
+    'request_reset' => 'forgot',
+    'reset'         => 'reset',
+    'confirm_reset' => 'reset',
+];
+$mode    = $modeMap[$rawMode] ?? 'login';
 $error   = '';
 $notice  = '';
 $warning = '';
@@ -38,17 +48,18 @@ if (isset($_GET['logged_out'])) {
     $error = 'Your manager access is no longer active. Please contact the Main Manager.';
 }
 $oldName  = '';
-$oldEmail = '';
+$oldEmail = strtolower(trim((string)($_GET['email'] ?? '')));
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = (string)($_POST['action'] ?? 'login');
-    $mode   = $action === 'signup' ? 'signup' : 'login';
+    $mode   = $modeMap[$action] ?? 'login';
     $token  = (string)($_POST['csrf_token'] ?? '');
 
     $oldName  = trim((string)($_POST['full_name'] ?? ''));
     $oldEmail = strtolower(trim((string)($_POST['email'] ?? '')));
     $password = (string)($_POST['password'] ?? '');
     $confirm  = (string)($_POST['confirm_password'] ?? '');
+    $otpInput = preg_replace('/\D+/', '', (string)($_POST['otp_code'] ?? '')) ?? '';
 
     if (!hash_equals($csrfToken, $token)) {
         $error = 'Your session expired. Please refresh and try again.';
@@ -57,7 +68,143 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo = get_db(false);
             ensure_portal_tables($pdo);
 
-            if ($mode === 'signup') {
+            if ($mode === 'forgot') {
+                $rlReqIp    = check_rate_limit($pdo, 'admin_reset_req_ip', 5, 900);
+                $rlReqEmail = $oldEmail !== '' ? check_rate_limit($pdo, 'admin_reset_req_email', 3, 900, $oldEmail) : ['allowed' => true, 'retry_after' => 0];
+
+                if (!$rlReqIp['allowed'] || !$rlReqEmail['allowed']) {
+                    $waitMins = max(1, (int)ceil(max($rlReqIp['retry_after'], $rlReqEmail['retry_after']) / 60));
+                    $error = 'Too many reset requests. Please wait about ' . $waitMins . ' minute' . ($waitMins === 1 ? '' : 's') . ' before trying again.';
+                } elseif (!filter_var($oldEmail, FILTER_VALIDATE_EMAIL)) {
+                    $error = 'Please enter a valid manager email address.';
+                } elseif (!lt_mailer_is_configured()) {
+                    $error = 'Password reset emails are not configured yet. Please add BREVO_API_KEY and BREVO_SENDER_EMAIL in .env.';
+                } else {
+                    $stmt = $pdo->prepare('SELECT id, full_name, email, role, status FROM admins WHERE email = :email LIMIT 1');
+                    $stmt->execute([':email' => $oldEmail]);
+                    $admin = $stmt->fetch();
+
+                    $sendFailed = false;
+                    if ($admin && ($admin['status'] ?? '') === 'approved') {
+                        // Invalidate previous unused OTPs for this account
+                        $inv = $pdo->prepare('UPDATE admin_password_resets SET used_at = NOW() WHERE email = :email AND used_at IS NULL');
+                        $inv->execute([':email' => $oldEmail]);
+
+                        $otpCode = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+                        $otpHash = password_hash($otpCode, PASSWORD_DEFAULT);
+
+                        $insReset = $pdo->prepare(
+                            'INSERT INTO admin_password_resets (admin_id, email, otp_hash, expires_at)
+                             VALUES (:admin_id, :email, :otp_hash, DATE_ADD(NOW(), INTERVAL 15 MINUTE))'
+                        );
+                        $insReset->execute([
+                            ':admin_id' => (int)$admin['id'],
+                            ':email'    => $oldEmail,
+                            ':otp_hash' => $otpHash,
+                        ]);
+
+                        $mailRes = lt_send_manager_reset_otp_email(
+                            (string)$admin['email'],
+                            (string)$admin['full_name'],
+                            $otpCode,
+                            15
+                        );
+
+                        if (empty($mailRes['ok'])) {
+                            $sendFailed = true;
+                        } else {
+                            log_audit_event($pdo, [
+                                'actor_id'    => (int)$admin['id'],
+                                'actor_name'  => (string)$admin['full_name'],
+                                'actor_email' => (string)$admin['email'],
+                                'actor_role'  => (string)$admin['role'],
+                                'category'    => 'auth',
+                                'action'      => 'Password Reset OTP Requested',
+                                'target_type' => 'auth',
+                                'target_id'   => (string)$admin['email'],
+                                'details'     => 'Requested a 6-digit password reset OTP via email.',
+                            ]);
+                        }
+                    }
+
+                    if ($sendFailed) {
+                        $error = 'We could not send the verification code right now. Please try again in a moment.';
+                    } else {
+                        $notice = 'If an approved manager account matches that email, a 6-digit verification code has been sent. Check your inbox (and spam folder) — the code expires in 15 minutes.';
+                        $mode   = 'reset';
+                    }
+                }
+            } elseif ($mode === 'reset') {
+                $rlConfIp    = check_rate_limit($pdo, 'admin_reset_confirm_ip', 10, 900);
+                $rlConfEmail = $oldEmail !== '' ? check_rate_limit($pdo, 'admin_reset_confirm_email', 8, 900, $oldEmail) : ['allowed' => true, 'retry_after' => 0];
+
+                if (!$rlConfIp['allowed'] || !$rlConfEmail['allowed']) {
+                    $waitMins = max(1, (int)ceil(max($rlConfIp['retry_after'], $rlConfEmail['retry_after']) / 60));
+                    $error = 'Too many attempts. Please wait about ' . $waitMins . ' minute' . ($waitMins === 1 ? '' : 's') . ' before trying again.';
+                } elseif (!filter_var($oldEmail, FILTER_VALIDATE_EMAIL)) {
+                    $error = 'Please enter your manager email address.';
+                } elseif (strlen($otpInput) !== 6) {
+                    $error = 'Please enter the 6-digit verification code sent to your email.';
+                } elseif (($pwError = validate_signup_password($password)) !== null) {
+                    $error = $pwError;
+                } elseif ($password !== $confirm) {
+                    $error = 'Passwords do not match.';
+                } else {
+                    $selReset = $pdo->prepare(
+                        'SELECT id, admin_id, otp_hash, attempts
+                         FROM admin_password_resets
+                         WHERE email = :email AND used_at IS NULL AND expires_at > NOW()
+                         ORDER BY id DESC
+                         LIMIT 1'
+                    );
+                    $selReset->execute([':email' => $oldEmail]);
+                    $resetRow = $selReset->fetch();
+
+                    if (!$resetRow || (int)$resetRow['attempts'] >= 5) {
+                        $error = 'That verification code is invalid or has expired. Please request a new code.';
+                    } elseif (!password_verify($otpInput, (string)$resetRow['otp_hash'])) {
+                        $newAttempts = (int)$resetRow['attempts'] + 1;
+                        if ($newAttempts >= 5) {
+                            $lockStmt = $pdo->prepare('UPDATE admin_password_resets SET attempts = :a, used_at = NOW() WHERE id = :id');
+                            $lockStmt->execute([':a' => $newAttempts, ':id' => (int)$resetRow['id']]);
+                            $error = 'Too many incorrect code attempts. Please request a new verification code.';
+                        } else {
+                            $bumpStmt = $pdo->prepare('UPDATE admin_password_resets SET attempts = :a WHERE id = :id');
+                            $bumpStmt->execute([':a' => $newAttempts, ':id' => (int)$resetRow['id']]);
+                            $error = 'Incorrect verification code. Please check the 6-digit code from your email.';
+                        }
+                    } else {
+                        $newHash = password_hash($password, PASSWORD_DEFAULT);
+                        $updPw = $pdo->prepare('UPDATE admins SET password_hash = :hash WHERE id = :id AND status = "approved"');
+                        $updPw->execute([
+                            ':hash' => $newHash,
+                            ':id'   => (int)$resetRow['admin_id'],
+                        ]);
+
+                        $markUsed = $pdo->prepare('UPDATE admin_password_resets SET used_at = NOW() WHERE email = :email AND used_at IS NULL');
+                        $markUsed->execute([':email' => $oldEmail]);
+
+                        $admStmt = $pdo->prepare('SELECT id, full_name, email, role FROM admins WHERE id = :id LIMIT 1');
+                        $admStmt->execute([':id' => (int)$resetRow['admin_id']]);
+                        $admRow = $admStmt->fetch();
+
+                        log_audit_event($pdo, [
+                            'actor_id'    => $admRow ? (int)$admRow['id'] : (int)$resetRow['admin_id'],
+                            'actor_name'  => $admRow ? (string)$admRow['full_name'] : 'Manager',
+                            'actor_email' => $oldEmail,
+                            'actor_role'  => $admRow ? (string)$admRow['role'] : 'Manager',
+                            'category'    => 'auth',
+                            'action'      => 'Manager Password Reset',
+                            'target_type' => 'auth',
+                            'target_id'   => $oldEmail,
+                            'details'     => 'Reset Manager Portal password after verifying 6-digit email OTP.',
+                        ]);
+
+                        $notice = 'Your password has been updated! You can now log in with your new password.';
+                        $mode   = 'login';
+                    }
+                }
+            } elseif ($mode === 'signup') {
                 $rlSignup = check_rate_limit($pdo, 'admin_signup', 5, 3600);
                 if (!$rlSignup['allowed']) {
                     $error = 'Too many sign-up attempts from your connection. Please try again later.';
@@ -65,8 +212,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $error = 'Please enter your full name (at least 2 characters).';
                 } elseif (!filter_var($oldEmail, FILTER_VALIDATE_EMAIL)) {
                     $error = 'Please enter a valid email address.';
-                } elseif (strlen($password) < 8) {
-                    $error = 'Password must be at least 8 characters long.';
+                } elseif (($pwError = validate_signup_password($password)) !== null) {
+                    $error = $pwError;
                 } elseif ($password !== $confirm) {
                     $error = 'Passwords do not match.';
                 } else {
@@ -199,6 +346,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+function validate_signup_password(string $password): ?string
+{
+    if (strlen($password) > 128) {
+        return 'Password must be 128 characters or fewer.';
+    }
+
+    $missing = [];
+    if (strlen($password) < 8) {
+        $missing[] = 'at least 8 characters';
+    }
+    if (!preg_match('/[A-Z]/', $password)) {
+        $missing[] = 'an uppercase letter (A–Z)';
+    }
+    if (!preg_match('/[a-z]/', $password)) {
+        $missing[] = 'a lowercase letter (a–z)';
+    }
+    if (!preg_match('/[0-9]/', $password)) {
+        $missing[] = 'a number (0–9)';
+    }
+    if (!preg_match('/[^A-Za-z0-9\s]/', $password)) {
+        $missing[] = 'a special character (e.g. !@#$%^&*)';
+    }
+
+    if (!empty($missing)) {
+        return 'Password must include ' . implode(', ', $missing) . '.';
+    }
+
+    return null;
+}
+
 function h(string $value): string
 {
     return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
@@ -288,7 +465,10 @@ function h(string $value): string
             </div>
 
             <div class="form-group">
-              <label for="loginPassword">Password <span class="req">*</span></label>
+              <div class="auth-label-row">
+                <label for="loginPassword">Password <span class="req">*</span></label>
+                <a href="admin-auth.php?mode=forgot" class="auth-forgot-link">Forgot password?</a>
+              </div>
               <div class="password-field">
                 <input type="password" id="loginPassword" name="password" placeholder="Enter your password" autocomplete="current-password" required>
                 <button type="button" class="password-toggle" data-toggle-password="loginPassword" aria-label="Show password" aria-pressed="false" title="Show password">
@@ -312,6 +492,101 @@ function h(string $value): string
               Applying as a manager? <a href="admin-auth.php?mode=signup">Submit a sign-up application</a>
             </p>
           </form>
+        <?php elseif ($mode === 'forgot'): ?>
+          <form method="POST" action="admin-auth.php?mode=forgot" class="auth-form" novalidate>
+            <input type="hidden" name="action" value="request_reset">
+            <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+
+            <p class="auth-helper-text">Enter your approved manager email address and we'll send you a 6-digit verification code to reset your password.</p>
+
+            <div class="form-group">
+              <label for="forgotEmail">Manager Email Address <span class="req">*</span></label>
+              <input type="email" id="forgotEmail" name="email" value="<?= h($oldEmail) ?>" placeholder="manager@leafsandthread.ph" autocomplete="email" required>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block">Send 6-Digit Reset Code</button>
+
+            <p class="auth-switch">
+              Already have a code? <a href="admin-auth.php?mode=reset<?= $oldEmail !== '' ? '&amp;email=' . urlencode($oldEmail) : '' ?>">Enter code &amp; reset password</a><br>
+              Remembered your password? <a href="admin-auth.php?mode=login">Back to Log In</a>
+            </p>
+          </form>
+        <?php elseif ($mode === 'reset'): ?>
+          <form method="POST" action="admin-auth.php?mode=reset" class="auth-form" novalidate>
+            <input type="hidden" name="action" value="confirm_reset">
+            <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+
+            <div class="form-group">
+              <label for="resetEmail">Manager Email Address <span class="req">*</span></label>
+              <input type="email" id="resetEmail" name="email" value="<?= h($oldEmail) ?>" placeholder="manager@leafsandthread.ph" autocomplete="email" required>
+            </div>
+
+            <div class="form-group">
+              <label for="resetOtp">6-Digit Verification Code (OTP) <span class="req">*</span></label>
+              <input type="text" id="resetOtp" name="otp_code" class="otp-input" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+            </div>
+
+            <div class="form-group">
+              <label for="signupPassword">New Password <span class="req">*</span></label>
+              <div class="password-field">
+                <input type="password" id="signupPassword" name="password" placeholder="Min. 8 chars with A-Z, a-z, 0-9 &amp; symbol" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="passwordRequirements" required>
+                <button type="button" class="password-toggle" data-toggle-password="signupPassword" aria-label="Show password" aria-pressed="false" title="Show password">
+                  <svg class="eye-icon eye-show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
+                  <svg class="eye-icon eye-hide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a21.8 21.8 0 0 1 5.06-5.94"/>
+                    <path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c6.5 0 10 7 10 7a21.8 21.8 0 0 1-3.17 4.49"/>
+                    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+                    <line x1="2" y1="2" x2="22" y2="22"/>
+                  </svg>
+                </button>
+              </div>
+              <div class="password-requirements" id="passwordRequirements" aria-live="polite">
+                <div class="password-strength" aria-hidden="true">
+                  <div class="password-strength-track">
+                    <div class="password-strength-fill" id="pwStrengthFill"></div>
+                  </div>
+                  <span class="password-strength-label" id="pwStrengthLabel">Password strength</span>
+                </div>
+                <ul class="password-req-list">
+                  <li class="password-req-item" data-pw-rule="length"><span class="req-dot" aria-hidden="true"></span>At least 8 characters</li>
+                  <li class="password-req-item" data-pw-rule="upper"><span class="req-dot" aria-hidden="true"></span>Uppercase letter (A–Z)</li>
+                  <li class="password-req-item" data-pw-rule="lower"><span class="req-dot" aria-hidden="true"></span>Lowercase letter (a–z)</li>
+                  <li class="password-req-item" data-pw-rule="number"><span class="req-dot" aria-hidden="true"></span>Number (0–9)</li>
+                  <li class="password-req-item" data-pw-rule="special"><span class="req-dot" aria-hidden="true"></span>Special character (!@#$%…)</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="signupConfirm">Confirm New Password <span class="req">*</span></label>
+              <div class="password-field">
+                <input type="password" id="signupConfirm" name="confirm_password" placeholder="Re-enter your new password" autocomplete="new-password" minlength="8" maxlength="128" required>
+                <button type="button" class="password-toggle" data-toggle-password="signupConfirm" aria-label="Show password" aria-pressed="false" title="Show password">
+                  <svg class="eye-icon eye-show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
+                  <svg class="eye-icon eye-hide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a21.8 21.8 0 0 1 5.06-5.94"/>
+                    <path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c6.5 0 10 7 10 7a21.8 21.8 0 0 1-3.17 4.49"/>
+                    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+                    <line x1="2" y1="2" x2="22" y2="22"/>
+                  </svg>
+                </button>
+              </div>
+              <p class="password-match-hint" id="pwMatchHint" aria-live="polite" hidden></p>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block">Verify Code &amp; Reset Password</button>
+
+            <p class="auth-switch">
+              Didn't receive a code? <a href="admin-auth.php?mode=forgot<?= $oldEmail !== '' ? '&amp;email=' . urlencode($oldEmail) : '' ?>">Request a new code</a><br>
+              <a href="admin-auth.php?mode=login">Back to Log In</a>
+            </p>
+          </form>
         <?php else: ?>
           <form method="POST" action="admin-auth.php?mode=signup" class="auth-form" novalidate>
             <input type="hidden" name="action" value="signup">
@@ -330,7 +605,7 @@ function h(string $value): string
             <div class="form-group">
               <label for="signupPassword">Password <span class="req">*</span></label>
               <div class="password-field">
-                <input type="password" id="signupPassword" name="password" placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required>
+                <input type="password" id="signupPassword" name="password" placeholder="Min. 8 chars with A-Z, a-z, 0-9 &amp; symbol" autocomplete="new-password" minlength="8" maxlength="128" aria-describedby="passwordRequirements" required>
                 <button type="button" class="password-toggle" data-toggle-password="signupPassword" aria-label="Show password" aria-pressed="false" title="Show password">
                   <svg class="eye-icon eye-show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
@@ -344,12 +619,27 @@ function h(string $value): string
                   </svg>
                 </button>
               </div>
+              <div class="password-requirements" id="passwordRequirements" aria-live="polite">
+                <div class="password-strength" aria-hidden="true">
+                  <div class="password-strength-track">
+                    <div class="password-strength-fill" id="pwStrengthFill"></div>
+                  </div>
+                  <span class="password-strength-label" id="pwStrengthLabel">Password strength</span>
+                </div>
+                <ul class="password-req-list">
+                  <li class="password-req-item" data-pw-rule="length"><span class="req-dot" aria-hidden="true"></span>At least 8 characters</li>
+                  <li class="password-req-item" data-pw-rule="upper"><span class="req-dot" aria-hidden="true"></span>Uppercase letter (A–Z)</li>
+                  <li class="password-req-item" data-pw-rule="lower"><span class="req-dot" aria-hidden="true"></span>Lowercase letter (a–z)</li>
+                  <li class="password-req-item" data-pw-rule="number"><span class="req-dot" aria-hidden="true"></span>Number (0–9)</li>
+                  <li class="password-req-item" data-pw-rule="special"><span class="req-dot" aria-hidden="true"></span>Special character (!@#$%…)</li>
+                </ul>
+              </div>
             </div>
 
             <div class="form-group">
               <label for="signupConfirm">Confirm Password <span class="req">*</span></label>
               <div class="password-field">
-                <input type="password" id="signupConfirm" name="confirm_password" placeholder="Re-enter your password" autocomplete="new-password" minlength="8" required>
+                <input type="password" id="signupConfirm" name="confirm_password" placeholder="Re-enter your password" autocomplete="new-password" minlength="8" maxlength="128" required>
                 <button type="button" class="password-toggle" data-toggle-password="signupConfirm" aria-label="Show password" aria-pressed="false" title="Show password">
                   <svg class="eye-icon eye-show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
@@ -363,6 +653,7 @@ function h(string $value): string
                   </svg>
                 </button>
               </div>
+              <p class="password-match-hint" id="pwMatchHint" aria-live="polite" hidden></p>
             </div>
 
             <button type="submit" class="btn btn-primary btn-block">Submit Manager Application</button>
@@ -408,6 +699,112 @@ function h(string $value): string
           input.focus();
         });
       });
+
+      var pwInput = document.getElementById('signupPassword');
+      var confirmInput = document.getElementById('signupConfirm');
+      var reqBox = document.getElementById('passwordRequirements');
+      if (pwInput && reqBox) {
+        var fillEl = document.getElementById('pwStrengthFill');
+        var labelEl = document.getElementById('pwStrengthLabel');
+        var matchEl = document.getElementById('pwMatchHint');
+        var ruleEls = {
+          length: reqBox.querySelector('[data-pw-rule="length"]'),
+          upper: reqBox.querySelector('[data-pw-rule="upper"]'),
+          lower: reqBox.querySelector('[data-pw-rule="lower"]'),
+          number: reqBox.querySelector('[data-pw-rule="number"]'),
+          special: reqBox.querySelector('[data-pw-rule="special"]')
+        };
+
+        function checkRules(val) {
+          return {
+            length: val.length >= 8,
+            upper: /[A-Z]/.test(val),
+            lower: /[a-z]/.test(val),
+            number: /[0-9]/.test(val),
+            special: /[^A-Za-z0-9\s]/.test(val)
+          };
+        }
+
+        function updateMatchHint() {
+          if (!confirmInput || !matchEl) return;
+          var confirmVal = confirmInput.value;
+          if (!confirmVal) {
+            matchEl.hidden = true;
+            matchEl.textContent = '';
+            matchEl.className = 'password-match-hint';
+            return;
+          }
+          matchEl.hidden = false;
+          if (pwInput.value === confirmVal) {
+            matchEl.textContent = 'Passwords match.';
+            matchEl.className = 'password-match-hint is-match';
+          } else {
+            matchEl.textContent = 'Passwords do not match yet.';
+            matchEl.className = 'password-match-hint is-mismatch';
+          }
+        }
+
+        function updatePasswordUI() {
+          var val = pwInput.value;
+          var rules = checkRules(val);
+          var score = 0;
+          Object.keys(rules).forEach(function (key) {
+            var met = rules[key];
+            if (met) score++;
+            if (ruleEls[key]) {
+              ruleEls[key].classList.toggle('is-met', met);
+            }
+          });
+
+          if (fillEl && labelEl) {
+            var pct = (score / 5) * 100;
+            fillEl.style.width = pct + '%';
+            fillEl.setAttribute('data-score', String(score));
+            if (!val) {
+              labelEl.textContent = 'Password strength';
+              labelEl.setAttribute('data-score', '0');
+            } else if (score <= 2) {
+              labelEl.textContent = 'Weak';
+              labelEl.setAttribute('data-score', '1');
+            } else if (score <= 3) {
+              labelEl.textContent = 'Fair';
+              labelEl.setAttribute('data-score', '3');
+            } else if (score === 4) {
+              labelEl.textContent = 'Almost there';
+              labelEl.setAttribute('data-score', '4');
+            } else {
+              labelEl.textContent = 'Strong password';
+              labelEl.setAttribute('data-score', '5');
+            }
+          }
+
+          updateMatchHint();
+        }
+
+        pwInput.addEventListener('input', updatePasswordUI);
+        if (confirmInput) {
+          confirmInput.addEventListener('input', updateMatchHint);
+        }
+
+        var signupForm = pwInput.closest('form');
+        if (signupForm) {
+          signupForm.addEventListener('submit', function (e) {
+            var rules = checkRules(pwInput.value);
+            var allMet = Object.keys(rules).every(function (k) { return rules[k]; });
+            if (!allMet) {
+              e.preventDefault();
+              reqBox.classList.remove('is-shake');
+              void reqBox.offsetWidth;
+              reqBox.classList.add('is-shake');
+              pwInput.focus();
+            } else if (confirmInput && pwInput.value !== confirmInput.value) {
+              e.preventDefault();
+              updateMatchHint();
+              confirmInput.focus();
+            }
+          });
+        }
+      }
     })();
   </script>
 

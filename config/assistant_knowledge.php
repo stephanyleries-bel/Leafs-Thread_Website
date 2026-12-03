@@ -176,11 +176,15 @@ function lt_chatbot_shipping_context(?PDO $pdo): string
         }
     }
 
+    $freeLine = $free > 0
+        ? sprintf('- Free shipping minimum order: ₱%s and up', number_format($free, 2))
+        : '- Automatic free shipping: currently disabled (shipping fee applies unless a free shipping voucher is used)';
+
     return sprintf(
-        "- Philippines standard shipping fee: ₱%s\n- International shipping fee: ₱%s\n- Free shipping minimum order: ₱%s and up",
+        "- Philippines standard shipping fee: ₱%s\n- International shipping fee: ₱%s\n%s",
         number_format($ph, 2),
         number_format($intl, 2),
-        number_format($free, 2)
+        $freeLine
     );
 }
 

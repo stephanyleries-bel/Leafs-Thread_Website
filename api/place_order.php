@@ -12,6 +12,7 @@ header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
 require_once dirname(__DIR__) . '/config/db.php';
+require_once dirname(__DIR__) . '/config/mailer.php';
 
 /* ---------- Helpers ---------- */
 function respond(int $status, array $payload): void
@@ -450,6 +451,32 @@ try {
     ]);
 }
 
+$emailSent = false;
+if ($customerEmail !== '' && lt_mailer_is_configured()) {
+    try {
+        $mailRes = lt_send_order_confirmation_email([
+            'tracking_id'              => $trackingId,
+            'customer_name'            => $customerName,
+            'customer_email'           => $customerEmail,
+            'delivery_address'         => $deliveryAddress,
+            'payment_method'           => $paymentMethod,
+            'gcash_reference'          => $gcashReference !== '' ? $gcashReference : null,
+            'order_status'             => $initialStatus,
+            'items'                    => $cleanItems,
+            'subtotal'                 => $subtotal,
+            'shipping'                 => $shipping,
+            'voucher_code'             => $appliedVoucher ? $voucherCode : null,
+            'discount_amount'          => $discountAmount,
+            'shipping_voucher_code'    => $appliedShippingVoucher ? $shippingVoucherCode : null,
+            'shipping_discount_amount' => $shippingDiscountAmount,
+            'total_amount'             => $serverTotal,
+        ]);
+        $emailSent = !empty($mailRes['ok']);
+    } catch (Throwable $mailEx) {
+        lt_log_exception($mailEx, 'Order confirmation email failed');
+    }
+}
+
 respond(201, [
     'success'                  => true,
     'tracking_id'              => $trackingId,
@@ -463,6 +490,7 @@ respond(201, [
     'shipping_voucher_label'   => $appliedShippingVoucher ? $shippingVoucherLabel : null,
     'shipping_discount_amount' => $shippingDiscountAmount,
     'total_amount'             => $serverTotal,
+    'email_sent'               => $emailSent,
     'created_at'               => date('c'),
 ]);
 

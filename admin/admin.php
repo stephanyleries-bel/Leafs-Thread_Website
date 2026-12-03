@@ -9,6 +9,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/config/db.php';
+require_once dirname(__DIR__) . '/config/mailer.php';
 
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 $sessionExpired = start_secure_session();
@@ -57,6 +58,16 @@ $activeVouchersCount = 0;
 $totalRevenue = 0.0;
 $gcashCount   = 0;
 $codCount     = 0;
+$ordersTotal  = 0;
+$ordersActiveCount = 0;
+$ordersArchivedCount = 0;
+$ordersView   = 'active';
+$ordersPage   = 1;
+$ordersPerPage = 10;
+$ordersTotalPages = 1;
+$ordersRangeStart = 0;
+$ordersRangeEnd   = 0;
+$latestOrderId    = 0;
 
 function save_product_image(array $file, string $prefix, ?string &$errorMsg): ?string
 {
@@ -432,7 +443,7 @@ try {
                 $flashError = 'Invalid order status update request.';
             } else {
                 $pdo->beginTransaction();
-                $selOrd = $pdo->prepare('SELECT id, tracking_id, order_status, items_json, voucher_code, shipping_voucher_code FROM orders WHERE id = :id FOR UPDATE');
+                $selOrd = $pdo->prepare('SELECT id, tracking_id, customer_name, customer_email, total_amount, payment_method, order_status, items_json, voucher_code, shipping_voucher_code FROM orders WHERE id = :id FOR UPDATE');
                 $selOrd->execute([':id' => $orderId]);
                 $ordRow = $selOrd->fetch();
 
@@ -528,6 +539,67 @@ try {
                             'order',
                             (string)$ordRow['tracking_id'],
                             $orderDetail
+                        );
+
+                        $custEmail = trim((string)($ordRow['customer_email'] ?? ''));
+                        if ($prevStatus !== $newStatus && $custEmail !== '' && lt_mailer_is_configured()) {
+                            try {
+                                $mailRes = lt_send_order_status_email([
+                                    'tracking_id'    => (string)$ordRow['tracking_id'],
+                                    'customer_name'  => (string)($ordRow['customer_name'] ?? ''),
+                                    'customer_email' => $custEmail,
+                                    'total_amount'   => $ordRow['total_amount'] ?? 0,
+                                    'payment_method' => (string)($ordRow['payment_method'] ?? ''),
+                                ], $newStatus, $note);
+                                if (!empty($mailRes['ok'])) {
+                                    $flashSuccess .= ' Email update sent to customer.';
+                                }
+                            } catch (Throwable $mailEx) {
+                                lt_log_exception($mailEx, 'Order status email failed');
+                            }
+                        }
+                    }
+                }
+            }
+        } elseif ($action === 'delete_order') {
+            $orderId = (int)($_POST['order_id'] ?? 0);
+            if ($orderId <= 0) {
+                $flashError = 'Invalid order selected for deletion.';
+            } else {
+                $pdo->beginTransaction();
+                $selOrd = $pdo->prepare('SELECT id, tracking_id, customer_name, total_amount, payment_method, order_status FROM orders WHERE id = :id FOR UPDATE');
+                $selOrd->execute([':id' => $orderId]);
+                $ordRow = $selOrd->fetch();
+
+                if (!$ordRow) {
+                    $pdo->rollBack();
+                    $flashError = 'Order not found or already deleted.';
+                } else {
+                    $ordStatus = (string)($ordRow['order_status'] ?? '');
+                    if ($ordStatus === '') {
+                        $ordStatus = (($ordRow['payment_method'] ?? '') === 'COD') ? 'confirmed' : 'pending_verification';
+                    }
+                    if (!in_array($ordStatus, ['rejected', 'delivered'], true)) {
+                        $pdo->rollBack();
+                        $flashError = 'Only cancelled, rejected, or delivered orders can be deleted.';
+                    } else {
+                        $delOrd = $pdo->prepare('DELETE FROM orders WHERE id = :id');
+                        $delOrd->execute([':id' => $orderId]);
+                        $pdo->commit();
+                        $trackingId = (string)$ordRow['tracking_id'];
+                        $flashSuccess = 'Order #' . $trackingId . ' has been deleted.';
+                        $recordAudit(
+                            'orders',
+                            'Deleted Order',
+                            'order',
+                            $trackingId,
+                            sprintf(
+                                'Deleted %s order #%s for %s (₱%s).',
+                                $ordStatus,
+                                $trackingId,
+                                (string)($ordRow['customer_name'] ?? 'Customer'),
+                                number_format((float)($ordRow['total_amount'] ?? 0), 2)
+                            )
                         );
                     }
                 }
@@ -871,6 +943,7 @@ try {
             'delete_voucher'           => '#vouchers',
             'update_voucher'           => '#vouchers',
             'update_order_status'      => '#orders',
+            'delete_order'             => '#orders',
         ];
         if ($flashSuccess !== '') {
             $_SESSION['admin_flash_success'] = $flashSuccess;
@@ -884,7 +957,49 @@ try {
     }
 
     $products = $pdo->query('SELECT * FROM products ORDER BY id DESC')->fetchAll();
-    $orders   = $pdo->query('SELECT * FROM orders ORDER BY created_at DESC LIMIT 100')->fetchAll();
+
+    // Aggregate KPI metrics across all orders in the database (active + archived)
+    $orderStatsRow = $pdo->query(
+        'SELECT
+            COUNT(*) AS total_orders,
+            COALESCE(SUM(CASE WHEN archived_at IS NULL THEN 1 ELSE 0 END), 0) AS active_count,
+            COALESCE(SUM(CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS archived_count,
+            COALESCE(SUM(CASE WHEN COALESCE(order_status, "") <> "rejected" THEN total_amount ELSE 0 END), 0) AS total_revenue,
+            COALESCE(SUM(CASE WHEN payment_method = "COD" THEN 1 ELSE 0 END), 0) AS cod_count,
+            COALESCE(SUM(CASE WHEN payment_method <> "COD" THEN 1 ELSE 0 END), 0) AS online_count,
+            COALESCE(MAX(id), 0) AS latest_order_id
+         FROM orders'
+    )->fetch() ?: [];
+
+    $ordersTotal         = (int)($orderStatsRow['total_orders'] ?? 0);
+    $ordersActiveCount   = (int)($orderStatsRow['active_count'] ?? 0);
+    $ordersArchivedCount = (int)($orderStatsRow['archived_count'] ?? 0);
+    $totalRevenue        = (float)($orderStatsRow['total_revenue'] ?? 0);
+    $codCount            = (int)($orderStatsRow['cod_count'] ?? 0);
+    $gcashCount          = (int)($orderStatsRow['online_count'] ?? 0);
+    $latestOrderId       = (int)($orderStatsRow['latest_order_id'] ?? 0);
+
+    $ordersView = strtolower(trim((string)($_GET['orders_view'] ?? 'active'))) === 'archived' ? 'archived' : 'active';
+    $ordersViewTotal = $ordersView === 'archived' ? $ordersArchivedCount : $ordersActiveCount;
+
+    $allowedOrdersPerPage = [10, 20, 50];
+    $rawOrdersPerPage = (int)($_GET['orders_per_page'] ?? 10);
+    $ordersPerPage = in_array($rawOrdersPerPage, $allowedOrdersPerPage, true) ? $rawOrdersPerPage : 10;
+    $ordersTotalPages = max(1, (int)ceil($ordersViewTotal / $ordersPerPage));
+    $ordersPage = max(1, min($ordersTotalPages, (int)($_GET['orders_page'] ?? 1)));
+    $ordersOffset = ($ordersPage - 1) * $ordersPerPage;
+
+    $ordersWhereSql = $ordersView === 'archived' ? 'WHERE archived_at IS NOT NULL' : 'WHERE archived_at IS NULL';
+    $ordersOrderSql = $ordersView === 'archived' ? 'ORDER BY archived_at DESC, id DESC' : 'ORDER BY created_at DESC, id DESC';
+    $ordersStmt = $pdo->prepare("SELECT * FROM orders {$ordersWhereSql} {$ordersOrderSql} LIMIT :lim OFFSET :off");
+    $ordersStmt->bindValue(':lim', $ordersPerPage, PDO::PARAM_INT);
+    $ordersStmt->bindValue(':off', $ordersOffset, PDO::PARAM_INT);
+    $ordersStmt->execute();
+    $orders = $ordersStmt->fetchAll();
+
+    $ordersRangeStart = $ordersViewTotal > 0 ? ($ordersOffset + 1) : 0;
+    $ordersRangeEnd   = $ordersViewTotal > 0 ? min($ordersViewTotal, $ordersOffset + count($orders)) : 0;
+
     $vouchers = $pdo->query('SELECT * FROM vouchers ORDER BY is_active DESC, id DESC')->fetchAll();
     $shippingSettings = get_shipping_settings($pdo);
 
@@ -911,17 +1026,6 @@ try {
             }
         }
     }
-
-    foreach ($orders as $order) {
-        if (($order['order_status'] ?? '') !== 'rejected') {
-            $totalRevenue += (float)$order['total_amount'];
-        }
-        if (($order['payment_method'] ?? '') !== 'COD') {
-            $gcashCount++;
-        } else {
-            $codCount++;
-        }
-    }
 } catch (Throwable $e) {
     lt_log_exception($e, 'Admin dashboard error');
     $flashError = 'Unable to load dashboard data right now. Please try again shortly.';
@@ -935,6 +1039,27 @@ function h(string $value): string
 function peso(float $amount): string
 {
     return '₱' . number_format($amount, 2);
+}
+
+function build_orders_page_numbers(int $current, int $total): array
+{
+    if ($total <= 7) {
+        return range(1, max(1, $total));
+    }
+    $pages = [1];
+    $start = max(2, $current - 1);
+    $end   = min($total - 1, $current + 1);
+    if ($start > 2) {
+        $pages[] = '...';
+    }
+    for ($i = $start; $i <= $end; $i++) {
+        $pages[] = $i;
+    }
+    if ($end < $total - 1) {
+        $pages[] = '...';
+    }
+    $pages[] = $total;
+    return $pages;
 }
 
 $nameParts = preg_split('/\s+/', trim($adminName)) ?: [];
@@ -1117,12 +1242,12 @@ if ($adminInitials === '') {
         </article>
         <article class="stat-card">
           <span class="stat-label">Total Orders</span>
-          <strong class="stat-value"><?= count($orders) ?></strong>
-          <small><?= $codCount ?> COD · <?= $gcashCount ?> Online / QR</small>
+          <strong class="stat-value" id="kpiTotalOrders"><?= $ordersTotal ?></strong>
+          <small id="kpiOrderBreakdown"><?= $codCount ?> COD · <?= $gcashCount ?> Online / QR</small>
         </article>
         <article class="stat-card">
           <span class="stat-label">Total Revenue</span>
-          <strong class="stat-value"><?= h(peso($totalRevenue)) ?></strong>
+          <strong class="stat-value" id="kpiTotalRevenue"><?= h(peso($totalRevenue)) ?></strong>
           <small>Across recorded orders</small>
         </article>
         <?php if ($isMainManager): ?>
@@ -1825,162 +1950,213 @@ if ($adminInitials === '') {
 
       <!-- Customer Orders -->
       <section class="admin-section" id="orders">
-        <div class="admin-panel">
-          <div class="panel-header">
-            <p class="eyebrow">Fulfillment</p>
-            <h2>Customer <em>Orders</em> (<?= count($orders) ?>)</h2>
+        <div
+          class="admin-panel orders-panel"
+          id="ordersPanel"
+          data-csrf="<?= h($csrfToken) ?>"
+          data-view="<?= h($ordersView) ?>"
+          data-page="<?= $ordersPage ?>"
+          data-per-page="<?= $ordersPerPage ?>"
+          data-total-orders="<?= $ordersTotal ?>"
+          data-latest-order-id="<?= $latestOrderId ?>"
+        >
+          <div class="panel-header orders-panel-header">
+            <div>
+              <p class="eyebrow">Fulfillment</p>
+              <h2>Customer <em>Orders</em> (<span id="ordersCountBadge"><?= $ordersViewTotal ?></span>)</h2>
+            </div>
+            <div class="orders-live-controls">
+              <div class="orders-view-tabs" id="ordersViewTabs" role="tablist" aria-label="Order queue view">
+                <button
+                  type="button"
+                  class="orders-tab-btn<?= $ordersView === 'active' ? ' is-active' : '' ?>"
+                  data-orders-view="active"
+                  role="tab"
+                  aria-selected="<?= $ordersView === 'active' ? 'true' : 'false' ?>"
+                >
+                  <span>Active</span>
+                  <span class="orders-tab-count" id="ordersActiveTabCount"><?= $ordersActiveCount ?></span>
+                </button>
+                <button
+                  type="button"
+                  class="orders-tab-btn<?= $ordersView === 'archived' ? ' is-active' : '' ?>"
+                  data-orders-view="archived"
+                  role="tab"
+                  aria-selected="<?= $ordersView === 'archived' ? 'true' : 'false' ?>"
+                >
+                  <span>Archived</span>
+                  <span class="orders-tab-count" id="ordersArchivedTabCount"><?= $ordersArchivedCount ?></span>
+                </button>
+              </div>
+            </div>
           </div>
 
-          <?php if (empty($orders)): ?>
-            <p class="empty-note">No customer orders have been placed yet.</p>
-          <?php else: ?>
-            <div class="table-wrap">
-              <table class="admin-table orders-table">
-                <thead>
-                  <tr>
-                    <th>Tracking ID</th>
-                    <th>Customer</th>
-                    <th>Items</th>
-                    <th>Payment</th>
-                    <th>Total</th>
-                    <th>Status</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <?php foreach ($orders as $o): ?>
-                    <?php
-                      $decoded = json_decode((string)$o['items_json'], true);
-                      $orderItems = is_array($decoded) && isset($decoded['items']) && is_array($decoded['items'])
-                        ? $decoded['items']
-                        : [];
-                      $ordStatus = (string)($o['order_status'] ?? '');
-                      if ($ordStatus === '') {
-                          $ordStatus = (($o['payment_method'] ?? '') === 'COD') ? 'confirmed' : 'pending_verification';
-                      }
-                      $statusMeta = [
-                          'pending_verification' => ['label' => 'Pending Payment',  'cls' => 'status-pending'],
-                          'confirmed'            => ['label' => 'Payment Verified', 'cls' => 'status-approved'],
-                          'shipped'              => ['label' => 'Shipped',          'cls' => 'status-shipped'],
-                          'delivered'            => ['label' => 'Delivered',        'cls' => 'status-approved'],
-                          'rejected'             => ['label' => 'Rejected',         'cls' => 'status-rejected'],
-                      ];
-                      $sInfo = $statusMeta[$ordStatus] ?? ['label' => ucfirst($ordStatus), 'cls' => 'status-pending'];
-                    ?>
-                    <tr>
-                      <td data-label="Tracking ID">
-                        <code>#<?= h((string)$o['tracking_id']) ?></code>
-                        <div class="table-sub"><?= h((string)$o['created_at']) ?></div>
-                      </td>
-                      <td data-label="Customer" class="admin-customer-cell cell-full">
-                        <strong><?= h((string)$o['customer_name']) ?></strong>
-                        <?php if (!empty($o['customer_email'])): ?>
-                          <div class="table-sub"><?= h((string)$o['customer_email']) ?></div>
-                        <?php endif; ?>
-                        <div class="table-sub"><?= h((string)$o['mobile_number']) ?></div>
-                        <div class="table-sub"><?= h((string)$o['delivery_address']) ?></div>
-                      </td>
-                      <td data-label="Items" class="cell-full">
-                        <?php if (!empty($orderItems)): ?>
-                          <ul class="order-items-list">
-                            <?php foreach ($orderItems as $it): ?>
-                              <li><?= h((string)($it['name'] ?? 'Item')) ?> (<?= h((string)($it['size'] ?? '-')) ?> × <?= (int)($it['qty'] ?? 1) ?>)</li>
-                            <?php endforeach; ?>
-                          </ul>
-                        <?php else: ?>
-                          <span class="table-sub">—</span>
-                        <?php endif; ?>
-                      </td>
-                      <td data-label="Payment">
-                        <span class="mini-pill"><?= h((string)$o['payment_method']) ?></span>
-                        <?php if (!empty($o['gcash_reference'])): ?>
-                          <div class="table-sub">Ref: <strong><?= h((string)$o['gcash_reference']) ?></strong></div>
-                        <?php endif; ?>
-                      </td>
-                      <td data-label="Total">
-                        <strong><?= h(peso((float)$o['total_amount'])) ?></strong>
-                        <?php
-                          $oVoucher  = (string)($o['voucher_code'] ?? ($decoded['voucher_code'] ?? ''));
-                          $oDiscount = isset($o['discount_amount']) && (float)$o['discount_amount'] > 0
-                              ? (float)$o['discount_amount']
-                              : (float)($decoded['discount_amount'] ?? 0);
-                          $oShipVoucher  = (string)($o['shipping_voucher_code'] ?? ($decoded['shipping_voucher_code'] ?? ''));
-                          $oShipDiscount = isset($o['shipping_discount_amount']) && (float)$o['shipping_discount_amount'] > 0
-                              ? (float)$o['shipping_discount_amount']
-                              : (float)($decoded['shipping_discount_amount'] ?? 0);
-                        ?>
-                        <?php if ($oVoucher !== '' && $oDiscount > 0): ?>
-                          <div class="table-sub voucher-order-tag">
-                            Item <code><?= h($oVoucher) ?></code> (−<?= h(peso($oDiscount)) ?>)
-                          </div>
-                        <?php endif; ?>
-                        <?php if ($oShipVoucher !== '' && $oShipDiscount > 0): ?>
-                          <div class="table-sub voucher-order-tag">
-                            Ship <code><?= h($oShipVoucher) ?></code> (−<?= h(peso($oShipDiscount)) ?>)
-                          </div>
-                        <?php endif; ?>
-                      </td>
-                      <td data-label="Status">
-                        <span class="status-pill <?= h($sInfo['cls']) ?>"><?= h($sInfo['label']) ?></span>
-                        <?php if (!empty($o['status_note'])): ?>
-                          <div class="table-sub" style="margin-top:0.25rem;"><?= h((string)$o['status_note']) ?></div>
-                        <?php endif; ?>
-                      </td>
-                      <td data-label="Action" class="cell-full">
-                        <?php if (in_array($ordStatus, ['pending_verification', 'confirmed', 'shipped'], true)): ?>
-                          <div class="action-inline order-actions">
-                            <?php if ($ordStatus === 'pending_verification'): ?>
-                              <form method="POST" action="admin.php#orders" data-confirm-title="Accept Payment?" data-confirm="Accept payment for order #<?= h((string)$o['tracking_id']) ?>? This will mark it as Payment Verified and ready for shipping." data-confirm-ok="Accept Payment">
-                                <input type="hidden" name="action" value="update_order_status">
-                                <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
-                                <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
-                                <input type="hidden" name="new_status" value="confirmed">
-                                <button type="submit" class="btn-approve">Accept Payment</button>
-                              </form>
-                              <form method="POST" action="admin.php#orders" data-confirm-title="Reject Payment?" data-confirm="Reject payment for order #<?= h((string)$o['tracking_id']) ?>? Item stock will be restored to inventory." data-confirm-ok="Reject Order" data-confirm-variant="danger" data-confirm-prompt="true" data-confirm-prompt-label="Reason (shown to customer on Track Order)" data-confirm-prompt-default="Payment reference number did not match our records.">
-                                <input type="hidden" name="action" value="update_order_status">
-                                <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
-                                <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
-                                <input type="hidden" name="new_status" value="rejected">
-                                <input type="hidden" name="status_note" value="">
-                                <button type="submit" class="btn-reject">Reject</button>
-                              </form>
-                            <?php elseif ($ordStatus === 'confirmed'): ?>
-                              <form method="POST" action="admin.php#orders" data-confirm-title="Mark as Shipped?" data-confirm="Mark order #<?= h((string)$o['tracking_id']) ?> as Shipped? Customers will see it on Track Order." data-confirm-ok="Mark Shipped">
-                                <input type="hidden" name="action" value="update_order_status">
-                                <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
-                                <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
-                                <input type="hidden" name="new_status" value="shipped">
-                                <button type="submit" class="btn-approve">Mark Shipped</button>
-                              </form>
-                              <form method="POST" action="admin.php#orders" data-confirm-title="Cancel Order?" data-confirm="Cancel order #<?= h((string)$o['tracking_id']) ?>? Item stock will be restored to inventory." data-confirm-ok="Cancel Order" data-confirm-variant="danger" data-confirm-prompt="true" data-confirm-prompt-label="Reason (shown to customer on Track Order)" data-confirm-prompt-default="Order cancelled by store.">
-                                <input type="hidden" name="action" value="update_order_status">
-                                <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
-                                <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
-                                <input type="hidden" name="new_status" value="rejected">
-                                <input type="hidden" name="status_note" value="">
-                                <button type="submit" class="btn-reject">Cancel</button>
-                              </form>
-                            <?php elseif ($ordStatus === 'shipped'): ?>
-                              <form method="POST" action="admin.php#orders" data-confirm-title="Mark as Delivered?" data-confirm="Mark order #<?= h((string)$o['tracking_id']) ?> as Delivered?" data-confirm-ok="Mark Delivered">
-                                <input type="hidden" name="action" value="update_order_status">
-                                <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
-                                <input type="hidden" name="order_id" value="<?= (int)$o['id'] ?>">
-                                <input type="hidden" name="new_status" value="delivered">
-                                <button type="submit" class="btn-approve">Mark Delivered</button>
-                              </form>
-                            <?php endif; ?>
-                          </div>
+          <p class="empty-note" id="ordersEmptyNote"<?= !empty($orders) ? ' hidden' : '' ?>>
+            <?= $ordersView === 'archived' ? 'No archived orders yet.' : 'No active customer orders right now.' ?>
+          </p>
+
+          <div class="table-wrap" id="ordersTableWrap"<?= empty($orders) ? ' hidden' : '' ?>>
+            <table class="admin-table orders-table">
+              <thead>
+                <tr>
+                  <th>Tracking ID</th>
+                  <th>Customer</th>
+                  <th>Items</th>
+                  <th>Payment</th>
+                  <th>Total</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="ordersTableBody">
+                <?php foreach ($orders as $o): ?>
+                  <?php
+                    $decoded = json_decode((string)$o['items_json'], true);
+                    $orderItems = is_array($decoded) && isset($decoded['items']) && is_array($decoded['items'])
+                      ? $decoded['items']
+                      : [];
+                    $ordStatus = (string)($o['order_status'] ?? '');
+                    if ($ordStatus === '') {
+                        $ordStatus = (($o['payment_method'] ?? '') === 'COD') ? 'confirmed' : 'pending_verification';
+                    }
+                    $statusMeta = [
+                        'pending_verification' => ['label' => 'Pending Payment',  'cls' => 'status-pending'],
+                        'confirmed'            => ['label' => 'Payment Verified', 'cls' => 'status-approved'],
+                        'shipped'              => ['label' => 'Shipped',          'cls' => 'status-shipped'],
+                        'delivered'            => ['label' => 'Delivered',        'cls' => 'status-approved'],
+                        'rejected'             => ['label' => 'Rejected',         'cls' => 'status-rejected'],
+                    ];
+                    $sInfo = $statusMeta[$ordStatus] ?? ['label' => ucfirst($ordStatus), 'cls' => 'status-pending'];
+                  ?>
+                  <tr data-order-row="<?= (int)$o['id'] ?>">
+                    <td data-label="Tracking ID">
+                      <code>#<?= h((string)$o['tracking_id']) ?></code>
+                      <div class="table-sub"><?= h((string)$o['created_at']) ?></div>
+                    </td>
+                    <td data-label="Customer" class="admin-customer-cell cell-full">
+                      <strong><?= h((string)$o['customer_name']) ?></strong>
+                      <?php if (!empty($o['customer_email'])): ?>
+                        <div class="table-sub"><?= h((string)$o['customer_email']) ?></div>
+                      <?php endif; ?>
+                      <div class="table-sub"><?= h((string)$o['mobile_number']) ?></div>
+                      <div class="table-sub"><?= h((string)$o['delivery_address']) ?></div>
+                    </td>
+                    <td data-label="Items" class="cell-full">
+                      <?php if (!empty($orderItems)): ?>
+                        <ul class="order-items-list">
+                          <?php foreach ($orderItems as $it): ?>
+                            <li><?= h((string)($it['name'] ?? 'Item')) ?> (<?= h((string)($it['size'] ?? '-')) ?> × <?= (int)($it['qty'] ?? 1) ?>)</li>
+                          <?php endforeach; ?>
+                        </ul>
+                      <?php else: ?>
+                        <span class="table-sub">—</span>
+                      <?php endif; ?>
+                    </td>
+                    <td data-label="Payment">
+                      <span class="mini-pill"><?= h((string)$o['payment_method']) ?></span>
+                      <?php if (!empty($o['gcash_reference'])): ?>
+                        <div class="table-sub">Ref: <strong><?= h((string)$o['gcash_reference']) ?></strong></div>
+                      <?php endif; ?>
+                    </td>
+                    <td data-label="Total">
+                      <strong><?= h(peso((float)$o['total_amount'])) ?></strong>
+                      <?php
+                        $oVoucher  = (string)($o['voucher_code'] ?? ($decoded['voucher_code'] ?? ''));
+                        $oDiscount = isset($o['discount_amount']) && (float)$o['discount_amount'] > 0
+                            ? (float)$o['discount_amount']
+                            : (float)($decoded['discount_amount'] ?? 0);
+                        $oShipVoucher  = (string)($o['shipping_voucher_code'] ?? ($decoded['shipping_voucher_code'] ?? ''));
+                        $oShipDiscount = isset($o['shipping_discount_amount']) && (float)$o['shipping_discount_amount'] > 0
+                            ? (float)$o['shipping_discount_amount']
+                            : (float)($decoded['shipping_discount_amount'] ?? 0);
+                      ?>
+                      <?php if ($oVoucher !== '' && $oDiscount > 0): ?>
+                        <div class="table-sub voucher-order-tag">
+                          Item <code><?= h($oVoucher) ?></code> (−<?= h(peso($oDiscount)) ?>)
+                        </div>
+                      <?php endif; ?>
+                      <?php if ($oShipVoucher !== '' && $oShipDiscount > 0): ?>
+                        <div class="table-sub voucher-order-tag">
+                          Ship <code><?= h($oShipVoucher) ?></code> (−<?= h(peso($oShipDiscount)) ?>)
+                        </div>
+                      <?php endif; ?>
+                    </td>
+                    <td data-label="Status">
+                      <span class="status-pill <?= h($sInfo['cls']) ?>"><?= h($sInfo['label']) ?></span>
+                      <?php if (!empty($o['status_note'])): ?>
+                        <div class="table-sub" style="margin-top:0.25rem;"><?= h((string)$o['status_note']) ?></div>
+                      <?php endif; ?>
+                      <?php if (!empty($o['archived_at'])): ?>
+                        <div class="table-sub" style="margin-top:0.25rem;">Archived <?= h((string)$o['archived_at']) ?></div>
+                      <?php endif; ?>
+                    </td>
+                    <td data-label="Action" class="cell-full">
+                      <div class="action-inline order-actions">
+                        <?php if ($ordersView === 'archived'): ?>
+                          <button type="button" class="btn-restore" data-order-action="restore_order" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>">Restore</button>
+                          <button type="button" class="btn-danger-link" data-order-action="delete_order" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-order-status="<?= h($ordStatus) ?>">Delete</button>
+                        <?php elseif ($ordStatus === 'pending_verification'): ?>
+                          <button type="button" class="btn-approve" data-order-action="update_order_status" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-new-status="confirmed">Accept Payment</button>
+                          <button type="button" class="btn-reject" data-order-action="update_order_status" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-new-status="rejected" data-reject-mode="reject">Reject</button>
+                        <?php elseif ($ordStatus === 'confirmed'): ?>
+                          <button type="button" class="btn-approve" data-order-action="update_order_status" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-new-status="shipped">Mark Shipped</button>
+                          <button type="button" class="btn-reject" data-order-action="update_order_status" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-new-status="rejected" data-reject-mode="cancel">Cancel</button>
+                        <?php elseif ($ordStatus === 'shipped'): ?>
+                          <button type="button" class="btn-approve" data-order-action="update_order_status" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-new-status="delivered">Mark Delivered</button>
+                        <?php elseif (in_array($ordStatus, ['rejected', 'delivered'], true)): ?>
+                          <button type="button" class="btn-archive" data-order-action="archive_order" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-order-status="<?= h($ordStatus) ?>">Archive</button>
                         <?php else: ?>
                           <span class="table-sub">No actions</span>
                         <?php endif; ?>
-                      </td>
-                    </tr>
+                      </div>
+                    </td>
+                  </tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+
+          <nav class="audit-pagination orders-pagination" id="ordersPagination" aria-label="Customer orders pagination"<?= $ordersViewTotal === 0 ? ' hidden' : '' ?>>
+            <div class="audit-pagination-meta">
+              <span class="audit-page-info" id="ordersPageInfo">
+                Showing <strong><?= $ordersRangeStart ?>&ndash;<?= $ordersRangeEnd ?></strong> of <strong><?= number_format($ordersViewTotal) ?></strong> order<?= $ordersViewTotal === 1 ? '' : 's' ?>
+              </span>
+              <div class="audit-per-page-form">
+                <label for="ordersPerPage">Rows:</label>
+                <select id="ordersPerPage" name="orders_per_page">
+                  <?php foreach ([10, 20, 50] as $opt): ?>
+                    <option value="<?= $opt ?>"<?= $ordersPerPage === $opt ? ' selected' : '' ?>><?= $opt ?></option>
                   <?php endforeach; ?>
-                </tbody>
-              </table>
+                </select>
+              </div>
             </div>
-          <?php endif; ?>
+
+            <div class="audit-pagination-controls" id="ordersPaginationControls">
+              <?php if ($ordersPage > 1): ?>
+                <button type="button" class="audit-page-btn" data-orders-page="<?= $ordersPage - 1 ?>" aria-label="Previous page">&larr; Prev</button>
+              <?php else: ?>
+                <span class="audit-page-btn is-disabled" aria-disabled="true">&larr; Prev</span>
+              <?php endif; ?>
+
+              <div class="audit-page-numbers">
+                <?php foreach (build_orders_page_numbers($ordersPage, $ordersTotalPages) as $pNum): ?>
+                  <?php if ($pNum === '...'): ?>
+                    <span class="audit-page-ellipsis" aria-hidden="true">&hellip;</span>
+                  <?php elseif ((int)$pNum === $ordersPage): ?>
+                    <span class="audit-page-num is-active" aria-current="page"><?= (int)$pNum ?></span>
+                  <?php else: ?>
+                    <button type="button" class="audit-page-num" data-orders-page="<?= (int)$pNum ?>"><?= (int)$pNum ?></button>
+                  <?php endif; ?>
+                <?php endforeach; ?>
+              </div>
+
+              <?php if ($ordersPage < $ordersTotalPages): ?>
+                <button type="button" class="audit-page-btn" data-orders-page="<?= $ordersPage + 1 ?>" aria-label="Next page">Next &rarr;</button>
+              <?php else: ?>
+                <span class="audit-page-btn is-disabled" aria-disabled="true">Next &rarr;</span>
+              <?php endif; ?>
+            </div>
+          </nav>
         </div>
       </section>
 
@@ -2430,7 +2606,7 @@ if ($adminInitials === '') {
       }
 
       // Auto-dismissing flash toast popups (10s timer + manual × button)
-      document.querySelectorAll('.admin-toast').forEach(function (toast) {
+      function initAdminToast(toast) {
         const duration = parseInt(toast.getAttribute('data-auto-dismiss') || '10000', 10);
         let dismissTimer = null;
         let remaining = duration;
@@ -2472,7 +2648,619 @@ if ($adminInitials === '') {
         toast.addEventListener('mouseleave', startTimer);
 
         startTimer();
-      });
+      }
+
+      document.querySelectorAll('.admin-toast').forEach(initAdminToast);
+
+      function showAdminToast(message, type) {
+        if (!message) return;
+        let stack = document.getElementById('adminToastStack');
+        if (!stack) {
+          stack = document.createElement('div');
+          stack.className = 'admin-toast-stack';
+          stack.id = 'adminToastStack';
+          stack.setAttribute('aria-live', 'polite');
+          const adminHeader = document.querySelector('.admin-header');
+          if (adminHeader && adminHeader.parentElement) {
+            adminHeader.parentElement.insertBefore(stack, adminHeader.nextSibling);
+          } else {
+            document.body.appendChild(stack);
+          }
+        }
+
+        const isError = type === 'error';
+        const toast = document.createElement('div');
+        toast.className = 'admin-toast ' + (isError ? 'admin-toast-error' : 'admin-toast-success');
+        toast.setAttribute('role', isError ? 'alert' : 'status');
+        toast.setAttribute('data-auto-dismiss', '7000');
+
+        const iconWrap = document.createElement('span');
+        iconWrap.className = 'admin-toast-icon';
+        iconWrap.setAttribute('aria-hidden', 'true');
+        iconWrap.innerHTML = isError
+          ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>'
+          : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>';
+
+        const textSpan = document.createElement('span');
+        textSpan.className = 'admin-toast-text';
+        textSpan.textContent = message;
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'admin-toast-close';
+        closeBtn.setAttribute('aria-label', 'Dismiss notification');
+        closeBtn.innerHTML = '&times;';
+
+        const progressSpan = document.createElement('span');
+        progressSpan.className = 'admin-toast-progress';
+        progressSpan.setAttribute('aria-hidden', 'true');
+
+        toast.appendChild(iconWrap);
+        toast.appendChild(textSpan);
+        toast.appendChild(closeBtn);
+        toast.appendChild(progressSpan);
+        stack.appendChild(toast);
+        initAdminToast(toast);
+      }
+
+      // ================= CUSTOMER ORDERS: AJAX, AUTO-REFRESH, PAGINATION & DELETE =================
+      const ordersPanel = document.getElementById('ordersPanel');
+      if (ordersPanel) {
+        const ordersTableWrap = document.getElementById('ordersTableWrap');
+        const ordersTableBody = document.getElementById('ordersTableBody');
+        const ordersEmptyNote = document.getElementById('ordersEmptyNote');
+        const ordersCountBadge = document.getElementById('ordersCountBadge');
+        const ordersPagination = document.getElementById('ordersPagination');
+        const ordersPageInfo = document.getElementById('ordersPageInfo');
+        const ordersPerPageSelect = document.getElementById('ordersPerPage');
+        const ordersPaginationControls = document.getElementById('ordersPaginationControls');
+        const ordersViewTabs = document.getElementById('ordersViewTabs');
+        const ordersActiveTabCount = document.getElementById('ordersActiveTabCount');
+        const ordersArchivedTabCount = document.getElementById('ordersArchivedTabCount');
+
+        const kpiTotalOrders = document.getElementById('kpiTotalOrders');
+        const kpiOrderBreakdown = document.getElementById('kpiOrderBreakdown');
+        const kpiTotalRevenue = document.getElementById('kpiTotalRevenue');
+
+        const csrfToken = ordersPanel.dataset.csrf || '';
+        const POLL_INTERVAL_MS = 10000;
+
+        let currentView = ordersPanel.dataset.view === 'archived' ? 'archived' : 'active';
+        let currentPage = Math.max(1, parseInt(ordersPanel.dataset.page || '1', 10));
+        let currentPerPage = parseInt(ordersPanel.dataset.perPage || '10', 10);
+        let knownLatestOrderId = parseInt(ordersPanel.dataset.latestOrderId || '0', 10);
+        let isFetchingOrders = false;
+        let isMutatingOrder = false;
+
+        const STATUS_META = {
+          pending_verification: { label: 'Pending Payment', cls: 'status-pending' },
+          confirmed:            { label: 'Payment Verified', cls: 'status-approved' },
+          shipped:              { label: 'Shipped', cls: 'status-shipped' },
+          delivered:            { label: 'Delivered', cls: 'status-approved' },
+          rejected:             { label: 'Rejected', cls: 'status-rejected' },
+        };
+
+        function escHtml(str) {
+          return String(str == null ? '' : str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+        }
+
+        function formatPeso(amount) {
+          const n = Number(amount || 0);
+          return '₱' + n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        function buildPageNumbers(current, total) {
+          if (total <= 7) {
+            const arr = [];
+            for (let i = 1; i <= Math.max(1, total); i++) arr.push(i);
+            return arr;
+          }
+          const pages = [1];
+          const start = Math.max(2, current - 1);
+          const end = Math.min(total - 1, current + 1);
+          if (start > 2) pages.push('...');
+          for (let i = start; i <= end; i++) pages.push(i);
+          if (end < total - 1) pages.push('...');
+          pages.push(total);
+          return pages;
+        }
+
+        function renderOrderActions(o) {
+          const st = o.order_status;
+          const id = Number(o.id);
+          const tid = escHtml(o.tracking_id);
+
+          if (currentView === 'archived') {
+            return (
+              '<button type="button" class="btn-restore" data-order-action="restore_order" data-order-id="' + id + '" data-tracking-id="' + tid + '">Restore</button>' +
+              '<button type="button" class="btn-danger-link" data-order-action="delete_order" data-order-id="' + id + '" data-tracking-id="' + tid + '" data-order-status="' + escHtml(st) + '">Delete</button>'
+            );
+          }
+
+          if (st === 'pending_verification') {
+            return (
+              '<button type="button" class="btn-approve" data-order-action="update_order_status" data-order-id="' + id + '" data-tracking-id="' + tid + '" data-new-status="confirmed">Accept Payment</button>' +
+              '<button type="button" class="btn-reject" data-order-action="update_order_status" data-order-id="' + id + '" data-tracking-id="' + tid + '" data-new-status="rejected" data-reject-mode="reject">Reject</button>'
+            );
+          }
+          if (st === 'confirmed') {
+            return (
+              '<button type="button" class="btn-approve" data-order-action="update_order_status" data-order-id="' + id + '" data-tracking-id="' + tid + '" data-new-status="shipped">Mark Shipped</button>' +
+              '<button type="button" class="btn-reject" data-order-action="update_order_status" data-order-id="' + id + '" data-tracking-id="' + tid + '" data-new-status="rejected" data-reject-mode="cancel">Cancel</button>'
+            );
+          }
+          if (st === 'shipped') {
+            return (
+              '<button type="button" class="btn-approve" data-order-action="update_order_status" data-order-id="' + id + '" data-tracking-id="' + tid + '" data-new-status="delivered">Mark Delivered</button>'
+            );
+          }
+          if (st === 'rejected' || st === 'delivered') {
+            return (
+              '<button type="button" class="btn-archive" data-order-action="archive_order" data-order-id="' + id + '" data-tracking-id="' + tid + '" data-order-status="' + escHtml(st) + '">Archive</button>'
+            );
+          }
+          return '<span class="table-sub">No actions</span>';
+        }
+
+        function renderOrderRow(o) {
+          const sInfo = STATUS_META[o.order_status] || { label: o.order_status || 'Pending', cls: 'status-pending' };
+          const itemsHtml = Array.isArray(o.items) && o.items.length > 0
+            ? '<ul class="order-items-list">' + o.items.map(function (it) {
+                return '<li>' + escHtml(it.name || 'Item') + ' (' + escHtml(it.size || '-') + ' × ' + Number(it.qty || 1) + ')</li>';
+              }).join('') + '</ul>'
+            : '<span class="table-sub">—</span>';
+
+          const emailHtml = o.customer_email
+            ? '<div class="table-sub">' + escHtml(o.customer_email) + '</div>'
+            : '';
+
+          const refHtml = o.gcash_reference
+            ? '<div class="table-sub">Ref: <strong>' + escHtml(o.gcash_reference) + '</strong></div>'
+            : '';
+
+          let voucherHtml = '';
+          if (o.voucher_code && Number(o.discount_amount) > 0) {
+            voucherHtml += '<div class="table-sub voucher-order-tag">Item <code>' + escHtml(o.voucher_code) + '</code> (−' + escHtml(formatPeso(o.discount_amount)) + ')</div>';
+          }
+          if (o.shipping_voucher_code && Number(o.shipping_discount_amount) > 0) {
+            voucherHtml += '<div class="table-sub voucher-order-tag">Ship <code>' + escHtml(o.shipping_voucher_code) + '</code> (−' + escHtml(formatPeso(o.shipping_discount_amount)) + ')</div>';
+          }
+
+          const noteHtml = o.status_note
+            ? '<div class="table-sub" style="margin-top:0.25rem;">' + escHtml(o.status_note) + '</div>'
+            : '';
+
+          const archivedHtml = o.archived_at
+            ? '<div class="table-sub" style="margin-top:0.25rem;">Archived ' + escHtml(o.archived_at) + '</div>'
+            : '';
+
+          return (
+            '<tr data-order-row="' + Number(o.id) + '">' +
+              '<td data-label="Tracking ID">' +
+                '<code>#' + escHtml(o.tracking_id) + '</code>' +
+                '<div class="table-sub">' + escHtml(o.created_at) + '</div>' +
+              '</td>' +
+              '<td data-label="Customer" class="admin-customer-cell cell-full">' +
+                '<strong>' + escHtml(o.customer_name) + '</strong>' +
+                emailHtml +
+                '<div class="table-sub">' + escHtml(o.mobile_number) + '</div>' +
+                '<div class="table-sub">' + escHtml(o.delivery_address) + '</div>' +
+              '</td>' +
+              '<td data-label="Items" class="cell-full">' + itemsHtml + '</td>' +
+              '<td data-label="Payment">' +
+                '<span class="mini-pill">' + escHtml(o.payment_method) + '</span>' +
+                refHtml +
+              '</td>' +
+              '<td data-label="Total">' +
+                '<strong>' + escHtml(formatPeso(o.total_amount)) + '</strong>' +
+                voucherHtml +
+              '</td>' +
+              '<td data-label="Status">' +
+                '<span class="status-pill ' + escHtml(sInfo.cls) + '">' + escHtml(sInfo.label) + '</span>' +
+                noteHtml +
+                archivedHtml +
+              '</td>' +
+              '<td data-label="Action" class="cell-full">' +
+                '<div class="action-inline order-actions">' + renderOrderActions(o) + '</div>' +
+              '</td>' +
+            '</tr>'
+          );
+        }
+
+        function renderPagination(pg) {
+          if (!ordersPagination || !ordersPageInfo || !ordersPaginationControls) return;
+          const total = Number(pg.total_orders || 0);
+          if (total === 0) {
+            ordersPagination.hidden = true;
+            return;
+          }
+          ordersPagination.hidden = false;
+          ordersPageInfo.innerHTML =
+            'Showing <strong>' + Number(pg.range_start) + '&ndash;' + Number(pg.range_end) + '</strong> of <strong>' +
+            total.toLocaleString('en-PH') + '</strong> order' + (total === 1 ? '' : 's');
+
+          const page = Number(pg.page || 1);
+          const totalPages = Math.max(1, Number(pg.total_pages || 1));
+
+          const prevHtml = page > 1
+            ? '<button type="button" class="audit-page-btn" data-orders-page="' + (page - 1) + '" aria-label="Previous page">&larr; Prev</button>'
+            : '<span class="audit-page-btn is-disabled" aria-disabled="true">&larr; Prev</span>';
+
+          const numsHtml = buildPageNumbers(page, totalPages).map(function (pNum) {
+            if (pNum === '...') {
+              return '<span class="audit-page-ellipsis" aria-hidden="true">&hellip;</span>';
+            }
+            if (Number(pNum) === page) {
+              return '<span class="audit-page-num is-active" aria-current="page">' + Number(pNum) + '</span>';
+            }
+            return '<button type="button" class="audit-page-num" data-orders-page="' + Number(pNum) + '">' + Number(pNum) + '</button>';
+          }).join('');
+
+          const nextHtml = page < totalPages
+            ? '<button type="button" class="audit-page-btn" data-orders-page="' + (page + 1) + '" aria-label="Next page">Next &rarr;</button>'
+            : '<span class="audit-page-btn is-disabled" aria-disabled="true">Next &rarr;</span>';
+
+          ordersPaginationControls.innerHTML =
+            prevHtml +
+            '<div class="audit-page-numbers">' + numsHtml + '</div>' +
+            nextHtml;
+        }
+
+        function syncViewTabsUI(counts) {
+          if (ordersViewTabs) {
+            ordersViewTabs.querySelectorAll('[data-orders-view]').forEach(function (tabBtn) {
+              const isSelected = tabBtn.getAttribute('data-orders-view') === currentView;
+              tabBtn.classList.toggle('is-active', isSelected);
+              tabBtn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+            });
+          }
+          if (counts) {
+            if (ordersActiveTabCount && counts.active != null) {
+              ordersActiveTabCount.textContent = String(Number(counts.active));
+            }
+            if (ordersArchivedTabCount && counts.archived != null) {
+              ordersArchivedTabCount.textContent = String(Number(counts.archived));
+            }
+          }
+        }
+
+        function applyOrdersPayload(data, opts) {
+          const options = opts || {};
+          const orders = Array.isArray(data.orders) ? data.orders : [];
+          const pg = data.pagination || {};
+          const stats = data.stats || {};
+          const counts = data.counts || null;
+
+          if (data.view === 'archived' || data.view === 'active') {
+            currentView = data.view;
+          }
+          currentPage = Math.max(1, Number(pg.page || currentPage));
+          currentPerPage = Number(pg.per_page || currentPerPage);
+          ordersPanel.dataset.view = currentView;
+          ordersPanel.dataset.page = String(currentPage);
+          ordersPanel.dataset.perPage = String(currentPerPage);
+          if (ordersPerPageSelect && Number(ordersPerPageSelect.value) !== currentPerPage) {
+            ordersPerPageSelect.value = String(currentPerPage);
+          }
+
+          syncViewTabsUI(counts);
+
+          if (ordersTableBody) {
+            ordersTableBody.innerHTML = orders.map(renderOrderRow).join('');
+          }
+          const isEmpty = orders.length === 0;
+          if (ordersEmptyNote) {
+            ordersEmptyNote.textContent = currentView === 'archived'
+              ? 'No archived orders yet.'
+              : 'No active customer orders right now.';
+            ordersEmptyNote.hidden = !isEmpty;
+          }
+          if (ordersTableWrap) ordersTableWrap.hidden = isEmpty;
+
+          const viewCount = Number(pg.total_orders != null ? pg.total_orders : orders.length);
+          const totalOrders = Number(stats.total_orders != null ? stats.total_orders : viewCount);
+          if (ordersCountBadge) ordersCountBadge.textContent = String(viewCount);
+          if (kpiTotalOrders) kpiTotalOrders.textContent = String(totalOrders);
+          if (kpiOrderBreakdown && stats.cod_count != null && stats.online_count != null) {
+            kpiOrderBreakdown.textContent = Number(stats.cod_count) + ' COD · ' + Number(stats.online_count) + ' Online / QR';
+          }
+          if (kpiTotalRevenue && stats.total_revenue_formatted) {
+            kpiTotalRevenue.textContent = stats.total_revenue_formatted;
+          }
+
+          renderPagination(pg);
+
+          const latestId = Number(stats.latest_order_id || 0);
+          if (options.isPoll && knownLatestOrderId > 0 && latestId > knownLatestOrderId) {
+            showAdminToast('New customer order received! Order list updated.', 'success');
+          }
+          if (latestId > knownLatestOrderId || (totalOrders === 0 && latestId === 0)) {
+            knownLatestOrderId = latestId;
+          }
+        }
+
+        function handleAuthExpired(data) {
+          showAdminToast((data && data.message) || 'Your session expired. Redirecting to login…', 'error');
+          setTimeout(function () {
+            window.location.href = 'admin-auth.php?mode=login&expired=1';
+          }, 1200);
+        }
+
+        async function fetchOrders(opts) {
+          const options = opts || {};
+          if (isFetchingOrders || isMutatingOrder) return;
+          isFetchingOrders = true;
+
+          const targetView = options.view || currentView;
+          const targetPage = options.page != null ? options.page : currentPage;
+          const targetPerPage = options.perPage != null ? options.perPage : currentPerPage;
+
+          if (!options.silent) {
+            ordersPanel.classList.add('is-loading');
+          }
+
+          try {
+            const url = 'admin-orders-api.php?view=' + encodeURIComponent(targetView) +
+              '&page=' + encodeURIComponent(targetPage) +
+              '&per_page=' + encodeURIComponent(targetPerPage) +
+              (options.isPoll ? '&poll=1' : '');
+            const res = await fetch(url, {
+              method: 'GET',
+              headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+              credentials: 'same-origin',
+            });
+            const data = await res.json().catch(function () { return {}; });
+            if (res.status === 401 || data.auth_expired) {
+              handleAuthExpired(data);
+              return;
+            }
+            if (!res.ok || !data.success) {
+              if (!options.silent) {
+                showAdminToast(data.message || 'Could not refresh customer orders.', 'error');
+              }
+              return;
+            }
+            applyOrdersPayload(data, { isPoll: Boolean(options.isPoll) });
+          } catch (err) {
+            if (!options.silent) {
+              showAdminToast('Network error while loading orders. Please try again.', 'error');
+            }
+          } finally {
+            isFetchingOrders = false;
+            ordersPanel.classList.remove('is-loading');
+          }
+        }
+
+        async function mutateOrder(payload, rowEl) {
+          if (isMutatingOrder) return;
+          isMutatingOrder = true;
+          const rowButtons = rowEl ? Array.from(rowEl.querySelectorAll('button')) : [];
+          rowButtons.forEach(function (b) { b.disabled = true; });
+          if (rowEl) rowEl.classList.add('is-updating');
+
+          try {
+            const body = new URLSearchParams();
+            body.set('csrf_token', csrfToken);
+            body.set('view', currentView);
+            body.set('page', String(currentPage));
+            body.set('per_page', String(currentPerPage));
+            Object.keys(payload).forEach(function (k) {
+              if (payload[k] !== undefined && payload[k] !== null) {
+                body.set(k, String(payload[k]));
+              }
+            });
+
+            const res = await fetch('admin-orders-api.php', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+              },
+              credentials: 'same-origin',
+              body: body.toString(),
+            });
+
+            const data = await res.json().catch(function () { return {}; });
+            if (res.status === 401 || data.auth_expired) {
+              handleAuthExpired(data);
+              return;
+            }
+            if (!res.ok || !data.success) {
+              showAdminToast(data.message || 'Could not update order. Please try again.', 'error');
+              rowButtons.forEach(function (b) { b.disabled = false; });
+              if (rowEl) rowEl.classList.remove('is-updating');
+              return;
+            }
+
+            applyOrdersPayload(data, { isPoll: false });
+            if (data.message) {
+              showAdminToast(data.message, 'success');
+            }
+          } catch (err) {
+            showAdminToast('Network error while updating order. Please try again.', 'error');
+            rowButtons.forEach(function (b) { b.disabled = false; });
+            if (rowEl) rowEl.classList.remove('is-updating');
+          } finally {
+            isMutatingOrder = false;
+          }
+        }
+
+        // Delegated click handler for all Order Action buttons
+        if (ordersTableBody) {
+          ordersTableBody.addEventListener('click', async function (e) {
+            const btn = e.target.closest('button[data-order-action]');
+            if (!btn || btn.disabled) return;
+
+            const action = btn.getAttribute('data-order-action');
+            const orderId = btn.getAttribute('data-order-id');
+            const trackingId = btn.getAttribute('data-tracking-id') || '';
+            const rowEl = btn.closest('tr');
+
+            if (action === 'update_order_status') {
+              const newStatus = btn.getAttribute('data-new-status') || '';
+              const rejectMode = btn.getAttribute('data-reject-mode') || '';
+
+              let confirmOpts = null;
+              if (newStatus === 'confirmed') {
+                confirmOpts = {
+                  title: 'Accept Payment?',
+                  message: 'Accept payment for order #' + trackingId + '? This will mark it as Payment Verified and ready for shipping.',
+                  confirmText: 'Accept Payment',
+                };
+              } else if (newStatus === 'shipped') {
+                confirmOpts = {
+                  title: 'Mark as Shipped?',
+                  message: 'Mark order #' + trackingId + ' as Shipped? Customers will see it on Track Order.',
+                  confirmText: 'Mark Shipped',
+                };
+              } else if (newStatus === 'delivered') {
+                confirmOpts = {
+                  title: 'Mark as Delivered?',
+                  message: 'Mark order #' + trackingId + ' as Delivered?',
+                  confirmText: 'Mark Delivered',
+                };
+              } else if (newStatus === 'rejected' && rejectMode === 'cancel') {
+                confirmOpts = {
+                  title: 'Cancel Order?',
+                  message: 'Cancel order #' + trackingId + '? Item stock will be restored to inventory.',
+                  confirmText: 'Cancel Order',
+                  variant: 'danger',
+                  prompt: true,
+                  promptLabel: 'Reason (shown to customer on Track Order)',
+                  promptDefault: 'Order cancelled by store.',
+                };
+              } else if (newStatus === 'rejected') {
+                confirmOpts = {
+                  title: 'Reject Payment?',
+                  message: 'Reject payment for order #' + trackingId + '? Item stock will be restored to inventory.',
+                  confirmText: 'Reject Order',
+                  variant: 'danger',
+                  prompt: true,
+                  promptLabel: 'Reason (shown to customer on Track Order)',
+                  promptDefault: 'Payment reference number did not match our records.',
+                };
+              }
+
+              if (!confirmOpts) return;
+              const result = await window.ltConfirm(confirmOpts);
+              if (confirmOpts.prompt) {
+                if (result === null) return;
+                await mutateOrder({
+                  action: 'update_order_status',
+                  order_id: orderId,
+                  new_status: newStatus,
+                  status_note: result,
+                }, rowEl);
+              } else {
+                if (!result) return;
+                await mutateOrder({
+                  action: 'update_order_status',
+                  order_id: orderId,
+                  new_status: newStatus,
+                  status_note: '',
+                }, rowEl);
+              }
+            } else if (action === 'archive_order') {
+              const ordStatus = btn.getAttribute('data-order-status') || '';
+              const statusDesc = ordStatus === 'delivered' ? 'delivered' : 'cancelled / rejected';
+              const ok = await window.ltConfirm({
+                title: 'Archive Order?',
+                message: 'Move ' + statusDesc + ' order #' + trackingId + ' to Archived Orders?\n\nThis clears it from your active queue while keeping your Total Revenue history and customer Track Order intact.',
+                confirmText: 'Yes, Archive',
+              });
+              if (!ok) return;
+              await mutateOrder({
+                action: 'archive_order',
+                order_id: orderId,
+              }, rowEl);
+            } else if (action === 'restore_order') {
+              const ok = await window.ltConfirm({
+                title: 'Restore Order?',
+                message: 'Move order #' + trackingId + ' back to the Active Orders queue?',
+                confirmText: 'Yes, Restore',
+              });
+              if (!ok) return;
+              await mutateOrder({
+                action: 'restore_order',
+                order_id: orderId,
+              }, rowEl);
+            } else if (action === 'delete_order') {
+              const ordStatus = btn.getAttribute('data-order-status') || '';
+              const isDelivered = ordStatus === 'delivered';
+              const ok = await window.ltConfirm({
+                title: 'Permanently Delete Order?',
+                message: 'Permanently delete archived order #' + trackingId + '?' +
+                  (isDelivered
+                    ? '\n\nWarning: Because this order was Delivered, deleting it permanently will also remove its amount from Total Revenue and disable customer Track Order for this ID. This cannot be undone.'
+                    : '\n\nThis permanently removes the record from the database and cannot be undone.'),
+                confirmText: 'Yes, Delete Permanently',
+                variant: 'danger',
+              });
+              if (!ok) return;
+              await mutateOrder({
+                action: 'delete_order',
+                order_id: orderId,
+              }, rowEl);
+            }
+          });
+        }
+
+        // Active / Archived view tabs
+        if (ordersViewTabs) {
+          ordersViewTabs.addEventListener('click', function (e) {
+            const tabBtn = e.target.closest('button[data-orders-view]');
+            if (!tabBtn) return;
+            const nextView = tabBtn.getAttribute('data-orders-view') === 'archived' ? 'archived' : 'active';
+            if (nextView !== currentView) {
+              fetchOrders({ view: nextView, page: 1, perPage: currentPerPage });
+            }
+          });
+        }
+
+        // AJAX Pagination clicks
+        if (ordersPaginationControls) {
+          ordersPaginationControls.addEventListener('click', function (e) {
+            const pageBtn = e.target.closest('button[data-orders-page]');
+            if (!pageBtn) return;
+            const nextPage = parseInt(pageBtn.getAttribute('data-orders-page') || '1', 10);
+            if (!isNaN(nextPage) && nextPage >= 1 && nextPage !== currentPage) {
+              fetchOrders({ page: nextPage, perPage: currentPerPage });
+            }
+          });
+        }
+
+        // Rows per page selector
+        if (ordersPerPageSelect) {
+          ordersPerPageSelect.addEventListener('change', function () {
+            const nextPer = parseInt(ordersPerPageSelect.value || '10', 10);
+            fetchOrders({ page: 1, perPage: nextPer });
+          });
+        }
+
+        // Background auto-refresh (pauses when tab is hidden or confirm modal is open)
+        function isConfirmModalOpen() {
+          const modal = document.getElementById('ltConfirmModal');
+          return Boolean(modal && !modal.hidden);
+        }
+
+        setInterval(function () {
+          if (document.visibilityState !== 'visible') return;
+          if (isConfirmModalOpen()) return;
+          fetchOrders({ silent: true, isPoll: true });
+        }, POLL_INTERVAL_MS);
+
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible' && !isConfirmModalOpen()) {
+            fetchOrders({ silent: true, isPoll: true });
+          }
+        });
+      }
     })();
   </script>
   <script src="../assets/js/assistant.js" data-api-url="../api/assistant.php" defer></script>
