@@ -68,6 +68,11 @@ $ordersTotalPages = 1;
 $ordersRangeStart = 0;
 $ordersRangeEnd   = 0;
 $latestOrderId    = 0;
+$reviews          = [];
+$reviewCount      = 0;
+$avgStoreRating   = 0.0;
+$productRatings   = [];
+$productNameBySku = [];
 
 function save_product_image(array $file, string $prefix, ?string &$errorMsg): ?string
 {
@@ -927,6 +932,31 @@ try {
                     }
                 }
             }
+        } elseif ($action === 'delete_review') {
+            $reviewId = (int)($_POST['review_id'] ?? 0);
+            if ($reviewId > 0) {
+                $selRev = $pdo->prepare('SELECT tracking_id, product_sku, customer_name, rating FROM product_reviews WHERE id = :id LIMIT 1');
+                $selRev->execute([':id' => $reviewId]);
+                $revInfo = $selRev->fetch();
+
+                $delRev = $pdo->prepare('DELETE FROM product_reviews WHERE id = :id');
+                $delRev->execute([':id' => $reviewId]);
+
+                if ($delRev->rowCount() > 0) {
+                    $flashSuccess = 'Customer review removed.';
+                    if ($revInfo) {
+                        $recordAudit(
+                            'reviews',
+                            'Deleted Review',
+                            'review',
+                            (string)$reviewId,
+                            sprintf('Removed %d-star review by %s for %s (Order #%s).', (int)$revInfo['rating'], (string)$revInfo['customer_name'], (string)$revInfo['product_sku'], (string)$revInfo['tracking_id'])
+                        );
+                    }
+                } else {
+                    $flashError = 'Review not found or already deleted.';
+                }
+            }
         }
 
         // Post/Redirect/Get (PRG) — prevents "Confirm Form Resubmission" & repeated toast on refresh
@@ -944,6 +974,7 @@ try {
             'update_voucher'           => '#vouchers',
             'update_order_status'      => '#orders',
             'delete_order'             => '#orders',
+            'delete_review'            => '#reviews',
         ];
         if ($flashSuccess !== '') {
             $_SESSION['admin_flash_success'] = $flashSuccess;
@@ -1026,6 +1057,41 @@ try {
             }
         }
     }
+
+    foreach ($products as $prodRow) {
+        $productNameBySku[(string)$prodRow['sku']] = (string)$prodRow['name'];
+    }
+
+    // Load customer product reviews & rating summaries (non-fatal if table not yet created)
+    try {
+        $reviews = $pdo->query(
+            'SELECT id, tracking_id, product_sku, customer_name, rating, COALESCE(comment, "") AS comment, created_at
+             FROM product_reviews
+             ORDER BY created_at DESC, id DESC
+             LIMIT 100'
+        )->fetchAll();
+
+        $revAgg = $pdo->query(
+            'SELECT product_sku, COUNT(*) AS cnt, ROUND(AVG(rating), 1) AS avg_rating
+             FROM product_reviews
+             GROUP BY product_sku'
+        )->fetchAll();
+
+        $totalRatingSum = 0.0;
+        foreach ($revAgg as $rRow) {
+            $sku = (string)$rRow['product_sku'];
+            $cnt = (int)$rRow['cnt'];
+            $avg = (float)$rRow['avg_rating'];
+            $productRatings[$sku] = ['count' => $cnt, 'avg' => $avg];
+            $reviewCount += $cnt;
+            $totalRatingSum += ($avg * $cnt);
+        }
+        if ($reviewCount > 0) {
+            $avgStoreRating = round($totalRatingSum / $reviewCount, 1);
+        }
+    } catch (Throwable $revErr) {
+        // Ignore if product_reviews table does not exist yet
+    }
 } catch (Throwable $e) {
     lt_log_exception($e, 'Admin dashboard error');
     $flashError = 'Unable to load dashboard data right now. Please try again shortly.';
@@ -1039,6 +1105,16 @@ function h(string $value): string
 function peso(float $amount): string
 {
     return '₱' . number_format($amount, 2);
+}
+
+function format_order_datetime(string $raw): string
+{
+    $raw = trim($raw);
+    if ($raw === '') {
+        return '—';
+    }
+    $ts = strtotime($raw);
+    return $ts !== false ? date('M j, Y · g:i A', $ts) : $raw;
 }
 
 function build_orders_page_numbers(int $current, int $total): array
@@ -1094,7 +1170,7 @@ if ($adminInitials === '') {
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,500;1,600;1,700&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Roboto:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="../assets/css/style.css?v=<?= (int)@filemtime(dirname(__DIR__) . '/assets/css/style.css') ?>">
 </head>
@@ -2031,7 +2107,7 @@ if ($adminInitials === '') {
                   <tr data-order-row="<?= (int)$o['id'] ?>">
                     <td data-label="Tracking ID">
                       <code>#<?= h((string)$o['tracking_id']) ?></code>
-                      <div class="table-sub"><?= h((string)$o['created_at']) ?></div>
+                      <div class="table-sub"><?= h(format_order_datetime((string)$o['created_at'])) ?></div>
                     </td>
                     <td data-label="Customer" class="admin-customer-cell cell-full">
                       <strong><?= h((string)$o['customer_name']) ?></strong>
@@ -2157,6 +2233,106 @@ if ($adminInitials === '') {
               <?php endif; ?>
             </div>
           </nav>
+        </div>
+      </section>
+
+      <!-- Customer Ratings & Reviews -->
+      <section class="admin-section" id="reviews">
+        <div class="admin-panel">
+          <div class="panel-header">
+            <p class="eyebrow">Customer Feedback</p>
+            <h2>Product <em>Ratings &amp; Reviews</em> (<?= $reviewCount ?>)</h2>
+            <p class="panel-lead">Verified star ratings and comments submitted by customers after placing an order.</p>
+          </div>
+
+          <?php if ($reviewCount > 0): ?>
+            <div class="admin-review-summary">
+              <div class="admin-review-overall">
+                <span class="rating-stars" aria-hidden="true">
+                  <?php for ($s = 1; $s <= 5; $s++): ?>
+                    <span class="rating-star<?= $s <= (int)round($avgStoreRating) ? ' is-filled' : '' ?>">★</span>
+                  <?php endfor; ?>
+                </span>
+                <strong><?= number_format($avgStoreRating, 1) ?> / 5.0</strong>
+                <span>overall across <?= $reviewCount ?> <?= $reviewCount === 1 ? 'review' : 'reviews' ?></span>
+              </div>
+              <div class="admin-review-pills">
+                <?php foreach ($productRatings as $sku => $stat): ?>
+                  <span class="admin-review-pill">
+                    <strong><?= h($productNameBySku[$sku] ?? $sku) ?>:</strong>
+                    ★ <?= number_format((float)$stat['avg'], 1) ?> (<?= (int)$stat['count'] ?>)
+                  </span>
+                <?php endforeach; ?>
+              </div>
+            </div>
+          <?php endif; ?>
+
+          <?php if (empty($reviews)): ?>
+            <p class="empty-note">No customer ratings or reviews have been submitted yet.</p>
+          <?php else: ?>
+            <div class="table-wrap">
+              <table class="admin-table reviews-admin-table">
+                <thead>
+                  <tr>
+                    <th>Order ID</th>
+                    <th>Product</th>
+                    <th>Customer</th>
+                    <th>Rating</th>
+                    <th>Comment</th>
+                    <th>Date</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php foreach ($reviews as $rev): ?>
+                    <?php
+                      $revSku = (string)$rev['product_sku'];
+                      $revProdName = $productNameBySku[$revSku] ?? $revSku;
+                      $revStars = max(1, min(5, (int)$rev['rating']));
+                      $revComment = trim((string)($rev['comment'] ?? ''));
+                      $revDate = !empty($rev['created_at']) ? date('M j, Y · g:i A', strtotime((string)$rev['created_at'])) : '—';
+                    ?>
+                    <tr>
+                      <td data-label="Order ID"><code>#<?= h((string)$rev['tracking_id']) ?></code></td>
+                      <td data-label="Product">
+                        <strong><?= h($revProdName) ?></strong><br>
+                        <small class="text-muted"><?= h($revSku) ?></small>
+                      </td>
+                      <td data-label="Customer"><?= h((string)$rev['customer_name']) ?></td>
+                      <td data-label="Rating">
+                        <span class="admin-review-stars" aria-label="<?= $revStars ?> out of 5 stars">
+                          <span class="rating-stars" aria-hidden="true">
+                            <?php for ($s = 1; $s <= 5; $s++): ?>
+                              <span class="rating-star<?= $s <= $revStars ? ' is-filled' : '' ?>">★</span>
+                            <?php endfor; ?>
+                          </span>
+                          <strong><?= $revStars ?>/5</strong>
+                        </span>
+                      </td>
+                      <td data-label="Comment" class="admin-review-comment-cell">
+                        <?php if ($revComment !== ''): ?>
+                          <p class="admin-review-comment"><?= nl2br(h($revComment)) ?></p>
+                        <?php else: ?>
+                          <span class="text-muted">No written comment</span>
+                        <?php endif; ?>
+                      </td>
+                      <td data-label="Date"><?= h($revDate) ?></td>
+                      <td data-label="Action" class="cell-full">
+                        <div class="action-inline voucher-actions">
+                          <form method="POST" action="admin.php#reviews" data-confirm-title="Delete Review?" data-confirm="Remove this <?= $revStars ?>-star review by <?= h((string)$rev['customer_name']) ?>? This cannot be undone." data-confirm-ok="Yes, Delete" data-confirm-variant="danger">
+                            <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+                            <input type="hidden" name="action" value="delete_review">
+                            <input type="hidden" name="review_id" value="<?= (int)$rev['id'] ?>">
+                            <button type="submit" class="btn-danger-link">Delete</button>
+                          </form>
+                        </div>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
+          <?php endif; ?>
         </div>
       </section>
 
@@ -2835,15 +3011,27 @@ if ($adminInitials === '') {
             ? '<div class="table-sub" style="margin-top:0.25rem;">' + escHtml(o.status_note) + '</div>'
             : '';
 
+          function formatOrderDateTime(raw) {
+            if (!raw) return '—';
+            const d = new Date(String(raw).replace(' ', 'T'));
+            if (Number.isNaN(d.getTime())) return String(raw);
+            const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+            const h24 = d.getHours();
+            const ampm = h24 >= 12 ? 'PM' : 'AM';
+            const h12 = h24 % 12 || 12;
+            const mins = String(d.getMinutes()).padStart(2, '0');
+            return months[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear() + ' · ' + h12 + ':' + mins + ' ' + ampm;
+          }
+
           const archivedHtml = o.archived_at
-            ? '<div class="table-sub" style="margin-top:0.25rem;">Archived ' + escHtml(o.archived_at) + '</div>'
+            ? '<div class="table-sub" style="margin-top:0.25rem;">Archived ' + escHtml(formatOrderDateTime(o.archived_at)) + '</div>'
             : '';
 
           return (
             '<tr data-order-row="' + Number(o.id) + '">' +
               '<td data-label="Tracking ID">' +
                 '<code>#' + escHtml(o.tracking_id) + '</code>' +
-                '<div class="table-sub">' + escHtml(o.created_at) + '</div>' +
+                '<div class="table-sub">' + escHtml(formatOrderDateTime(o.created_at)) + '</div>' +
               '</td>' +
               '<td data-label="Customer" class="admin-customer-cell cell-full">' +
                 '<strong>' + escHtml(o.customer_name) + '</strong>' +

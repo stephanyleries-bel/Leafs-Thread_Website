@@ -15,9 +15,9 @@
   --border-soft: rgba(75, 83, 32, 0.18);
   --error: #A33A2A;
 
-  --font-heading: "Playfair Display", Georgia, serif;
-  --font-ui: "Inter", system-ui, -apple-system, sans-serif;
-  --font-body: "Inter", system-ui, -apple-system, sans-serif;
+  --font-heading: "Cormorant Garamond", Georgia, serif;
+  --font-ui: "Roboto", system-ui, -apple-system, sans-serif;
+  --font-body: "DM Sans", system-ui, -apple-system, sans-serif;
 
   --radius-sm: 8px;
   --radius-md: 16px;
@@ -54,7 +54,6 @@ body {
   font-weight: 400;
   font-size: 0.975rem;
   line-height: 1.65;
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   color: var(--text-dark);
   background-color: var(--bg-canvas);
   -webkit-font-smoothing: antialiased;
@@ -94,6 +93,18 @@ textarea {
   color: inherit;
 }
 
+button,
+input[type="button"],
+input[type="submit"],
+input[type="reset"],
+input::file-selector-button,
+input::-webkit-file-upload-button,
+a[class*="btn"],
+[role="button"],
+.admin-account-item {
+  font-family: var(--font-ui);
+}
+
 button {
   cursor: pointer;
   background: none;
@@ -111,15 +122,16 @@ button {
 
 h1, h2, h3 {
   font-family: var(--font-heading);
+  font-style: italic;
   font-weight: 600;
-  line-height: 1.15;
-  letter-spacing: -0.01em;
+  line-height: 1.12;
+  letter-spacing: -0.005em;
   color: var(--primary-green);
 }
 
 h1 em, h2 em, h3 em {
   font-style: italic;
-  font-weight: 400;
+  font-weight: 500;
   color: var(--accent-ochre);
 }
 
@@ -413,9 +425,9 @@ h1 em, h2 em, h3 em {
 }
 
 .hero-title {
-  font-size: clamp(2.25rem, 5vw, 3.85rem);
+  font-size: clamp(2.55rem, 5.4vw, 4.25rem);
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.005em;
   margin-bottom: 1.1rem;
 }
 
@@ -627,8 +639,8 @@ h1 em, h2 em, h3 em {
 }
 
 .section-title {
-  font-size: clamp(1.9rem, 3.8vw, 2.85rem);
-  letter-spacing: -0.015em;
+  font-size: clamp(2.1rem, 4.1vw, 3.15rem);
+  letter-spacing: -0.005em;
   margin-bottom: 0.9rem;
 }
 
@@ -1356,6 +1368,7 @@ h1 em, h2 em, h3 em {
 
 .footer h3 {
   font-family: var(--font-ui);
+  font-style: normal;
   font-weight: 700;
   font-size: 0.8rem;
   letter-spacing: 0.16em;
@@ -2767,8 +2780,8 @@ h1 em, h2 em, h3 em {
 }
 
 .portal-title {
-  font-size: clamp(1.95rem, 3.8vw, 2.9rem);
-  letter-spacing: -0.015em;
+  font-size: clamp(2.15rem, 4.1vw, 3.2rem);
+  letter-spacing: -0.005em;
   margin: 0.5rem 0 1rem;
 }
 
@@ -9976,4 +9989,89 @@ html.lt-dark-mode .reviews-modal-footer {
   .order-review-submit {
     width: 100%;
   }
+}
+
+
+/* =========================================================
+   Manager Dashboard — Customer Ratings & Reviews Panel
+   ========================================================= */
+.admin-review-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  background: rgba(234, 222, 201, 0.42);
+  border: 1px solid var(--border-soft);
+}
+
+.admin-review-overall {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.admin-review-overall strong {
+  color: var(--text-dark);
+  font-size: 0.96rem;
+}
+
+.admin-review-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-review-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: #FFFFFF;
+  border: 1px solid var(--border-soft);
+  font-size: 0.8rem;
+  color: var(--text-dark);
+}
+
+.admin-review-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 0.84rem;
+}
+
+.admin-review-comment-cell {
+  max-width: 320px;
+}
+
+.admin-review-comment {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.48;
+  color: var(--text-dark);
+  word-break: break-word;
+}
+
+html.lt-dark-mode .admin-review-summary {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(169, 186, 110, 0.2);
+}
+
+html.lt-dark-mode .admin-review-overall strong,
+html.lt-dark-mode .admin-review-comment {
+  color: #ECE9DF;
+}
+
+html.lt-dark-mode .admin-review-pill {
+  background: #1B2017;
+  border-color: rgba(169, 186, 110, 0.22);
+  color: #ECE9DF;
 }
