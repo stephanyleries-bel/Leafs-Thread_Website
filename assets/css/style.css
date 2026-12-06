@@ -5248,11 +5248,40 @@ label {
   }
 }
 
-/* Touch-friendly tap targets & compact spacing on phones */
+/* Touch-friendly tap targets & compact mobile scale on phones */
 @media (max-width: 600px) {
+  html {
+    font-size: 14.5px;
+  }
+
+  :root {
+    --nav-height: 64px;
+  }
+
+  body {
+    font-size: 0.94rem;
+    line-height: 1.58;
+  }
+
   .container,
   .nav-container {
     width: min(100% - 1.5rem, var(--container));
+  }
+
+  .btn {
+    padding: 0.65rem 1.15rem;
+    font-size: 0.86rem;
+  }
+
+  .btn-block,
+  .auth-card .btn-block {
+    min-height: 42px;
+  }
+
+  .form-group input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  .form-group select,
+  .form-group textarea {
+    padding: 0.6rem 0.78rem;
   }
 
   .admin-stats,
@@ -5261,11 +5290,11 @@ label {
   }
 
   .portal-topbar {
-    padding: 0.9rem 0;
+    padding: 0.75rem 0;
   }
 
   .portal-tagline {
-    font-size: 0.95rem;
+    font-size: 0.9rem;
   }
 
   .portal-back-link,
@@ -5274,7 +5303,7 @@ label {
   .guide-pill,
   .btn-approve,
   .btn-reject {
-    min-height: 42px;
+    min-height: 40px;
   }
 
   .hero-reel-switcher {
@@ -5291,6 +5320,10 @@ label {
 }
 
 @media (max-width: 400px) {
+  html {
+    font-size: 13.75px;
+  }
+
   .brand-sub {
     display: none;
   }
@@ -10380,5 +10413,405 @@ html.lt-dark-mode .admin-review-pill {
 @media (max-width: 560px) {
   .admin-review-summary {
     padding: 12px;
+  }
+}
+
+
+/* =========================================================
+   System-Wide Mobile UI Refinement (Phones Only: <= 600px)
+   Laptop / desktop views (> 600px) remain completely untouched.
+   ========================================================= */
+@media (max-width: 600px) {
+  html {
+    font-size: 14px;
+  }
+
+  :root {
+    --nav-height: 60px;
+  }
+
+  /* Tighter, cleaner page rhythm on phones */
+  .section {
+    padding-block: 2.25rem;
+  }
+
+  .section-head {
+    margin-bottom: 1.5rem;
+  }
+
+  .section-title {
+    font-size: clamp(1.55rem, 6.5vw, 2rem);
+    line-height: 1.18;
+  }
+
+  .section-subtitle,
+  .hero-lead,
+  .auth-lead,
+  .portal-lead {
+    font-size: 0.92rem;
+    line-height: 1.55;
+  }
+
+  /* Storefront Hero & Products */
+  .hero {
+    padding-block: 0.75rem 2rem;
+  }
+
+  .hero-card {
+    padding: 1.25rem 1rem;
+    gap: 1.25rem;
+    border-radius: 18px;
+  }
+
+  .hero-title {
+    font-size: clamp(1.65rem, 7.2vw, 2.15rem);
+    line-height: 1.12;
+  }
+
+  .products-grid {
+    gap: 1rem;
+  }
+
+  .product-card {
+    border-radius: 16px;
+  }
+
+  .product-body {
+    padding: 1rem;
+  }
+
+  .product-title {
+    font-size: 1.25rem;
+  }
+
+  .product-price {
+    font-size: 1.05rem;
+  }
+
+  .size-btn {
+    min-width: 40px;
+    min-height: 38px;
+    padding: 0.35rem 0.65rem;
+    font-size: 0.82rem;
+  }
+
+  /* Cart Drawer & Checkout */
+  .cart-drawer {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .checkout-form,
+  .order-summary {
+    padding: 1.15rem 1rem;
+    border-radius: 16px;
+  }
+
+  .gcash-body {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+
+  .qr-wrap {
+    justify-items: center;
+    text-align: center;
+  }
+
+  .qr-code-photo {
+    max-width: 190px;
+    margin-inline: auto;
+  }
+
+  .gcash-account-row {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .voucher-input-row {
+    grid-template-columns: 1fr auto;
+    gap: 0.5rem;
+  }
+
+  /* Modals (Track Order, Reviews, Size Guide, Confirmation) */
+  .modal {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.25rem 0.75rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .modal[hidden] {
+    display: none;
+  }
+
+  .modal-dialog {
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    max-height: calc(100dvh - 2.5rem - env(safe-area-inset-bottom, 0px));
+    margin: auto;
+    padding: 1.25rem 1rem;
+    border-radius: 18px;
+  }
+
+  .track-input-row {
+    grid-template-columns: 1fr;
+    gap: 0.55rem;
+  }
+
+  .track-input-row .btn {
+    width: 100%;
+  }
+
+  /* Role Selection Portal (index.html) */
+  .portal-main {
+    padding-block: 1.5rem 2.5rem;
+  }
+
+  .portal-hero {
+    margin-bottom: 1.5rem;
+  }
+
+  .portal-hero h1 {
+    font-size: clamp(1.7rem, 7vw, 2.2rem);
+    line-height: 1.15;
+  }
+
+  .role-card {
+    padding: 1.35rem 1.1rem;
+    border-radius: 18px;
+  }
+
+  .role-card h2 {
+    font-size: 1.45rem;
+  }
+
+  /* Manager Auth (admin-auth.php) */
+  .auth-card {
+    padding: 1.4rem 1.1rem;
+    border-radius: 18px;
+  }
+
+  .auth-header {
+    margin-bottom: 1.15rem;
+  }
+
+  .auth-tabs {
+    margin-bottom: 1.15rem;
+  }
+
+  .alert {
+    padding: 0.75rem 0.9rem;
+    font-size: 0.88rem;
+    border-radius: 12px;
+  }
+
+  /* Manager Dashboard (admin.php) & Audit Logs (audit-logs.php) */
+  .admin-main,
+  .audit-main {
+    padding-block: 1.25rem 2.5rem;
+  }
+
+  .admin-hero {
+    margin-bottom: 1.15rem;
+  }
+
+  .admin-hero h1,
+  .audit-hero h1 {
+    font-size: clamp(1.55rem, 6.5vw, 2rem);
+  }
+
+  /* App-like horizontal swipeable nav pills on phones */
+  .admin-nav,
+  .admin-quick-nav {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 0.45rem;
+    padding-bottom: 0.25rem;
+  }
+
+  .admin-nav::-webkit-scrollbar,
+  .admin-quick-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .admin-nav a,
+  .admin-quick-nav a {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 0.5rem 0.85rem;
+    font-size: 0.84rem;
+  }
+
+  /* Compact 2x2 KPI stat grid on mobile instead of 4 giant stacked blocks */
+  .admin-stats,
+  .admin-stats-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+    margin-bottom: 1.15rem;
+  }
+
+  .stat-card {
+    padding: 0.9rem 0.85rem;
+    border-radius: 14px;
+  }
+
+  .stat-label {
+    font-size: 0.72rem;
+  }
+
+  .stat-value {
+    font-size: 1.25rem;
+  }
+
+  .admin-panel {
+    padding: 1.15rem 0.95rem;
+    border-radius: 16px;
+    margin-bottom: 1rem;
+  }
+
+  .admin-panel-head {
+    gap: 0.65rem;
+    margin-bottom: 1rem;
+  }
+
+  .admin-panel-head h2 {
+    font-size: 1.3rem;
+  }
+
+  .orders-toolbar,
+  .orders-view-tabs,
+  .audit-pagination {
+    gap: 0.55rem;
+  }
+
+  .action-inline.order-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  .action-inline.order-actions button {
+    flex: 1 1 auto;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .audit-page-btn,
+  .audit-page-num {
+    height: 34px;
+    font-size: 0.8rem;
+  }
+
+  /* Storefront Footer */
+  .footer {
+    padding-block: 2.25rem 1.5rem;
+  }
+
+  .footer-grid {
+    gap: 1.5rem;
+  }
+
+  /* Sleek, proportionate buttons across the entire app on mobile */
+  .btn,
+  .btn-primary,
+  .btn-outline,
+  .btn-secondary {
+    padding: 0.56rem 1rem;
+    font-size: 0.78rem;
+    min-height: 38px;
+    line-height: 1.25;
+  }
+
+  .btn-sm {
+    padding: 0.42rem 0.78rem;
+    font-size: 0.75rem;
+    min-height: 34px;
+  }
+
+  .btn-block,
+  .auth-card .btn-block {
+    width: 100%;
+    padding: 0.65rem 1rem;
+    min-height: 42px;
+  }
+
+  /* Keep header/toolbar action buttons side-by-side & compact (e.g. Back to Dashboard + Export CSV) */
+  .audit-hero-actions,
+  .audit-header-actions,
+  .admin-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .audit-hero-actions .btn-primary,
+  .audit-header-actions .btn-primary,
+  .admin-hero-actions .btn-primary,
+  .admin-panel-head .btn-primary,
+  .audit-filter-actions .btn-primary {
+    width: auto;
+  }
+
+  .portal-back-link {
+    padding: 0.48rem 0.9rem;
+    font-size: 0.82rem;
+    min-height: 38px;
+  }
+
+  .btn-approve,
+  .btn-reject,
+  .btn-archive,
+  .btn-restore,
+  .btn-danger-link,
+  .btn-edit,
+  .btn-toggle {
+    padding: 0.42rem 0.75rem;
+    font-size: 0.76rem;
+    min-height: 34px;
+  }
+
+  /* Compact, clean placeholder text on phones (prevents collision with password eye icon) */
+  input::placeholder,
+  textarea::placeholder {
+    font-size: 0.84rem;
+    opacity: 0.72;
+  }
+
+  /* Shop Guide Quick Links — clean 2x2 grid on mobile */
+  .shop-guide-links {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+    align-items: stretch;
+  }
+
+  .shop-guide-links .guide-pill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.55rem 0.65rem;
+    text-align: center;
+    font-size: 0.72rem;
+    letter-spacing: 0.05em;
+    line-height: 1.25;
+    white-space: normal;
+  }
+}
+
+@media (max-width: 360px) {
+  html {
+    font-size: 13.25px;
+  }
+
+  .admin-stats,
+  .admin-stats-4 {
+    grid-template-columns: 1fr;
   }
 }
