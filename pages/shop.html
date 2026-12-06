@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,500;1,600;1,700&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Roboto:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="../assets/css/style.css?v=20261204">
+  <link rel="stylesheet" href="../assets/css/style.css?v=20261206">
 </head>
 <body>
 
@@ -680,6 +680,23 @@
         <form class="checkout-form" id="checkoutForm" novalidate>
           <div class="checkout-columns">
             <div class="checkout-main">
+              <div class="saved-details-card" id="savedDetailsCard" hidden>
+                <div class="saved-details-row">
+                  <div class="saved-details-info">
+                    <span class="saved-details-eyebrow">Saved on this device</span>
+                    <strong class="saved-details-name" id="savedDetailsName"></strong>
+                  </div>
+                  <div class="saved-details-actions">
+                    <button type="button" class="btn btn-primary btn-sm" id="useSavedDetailsBtn">Use Saved</button>
+                    <button type="button" class="btn btn-outline btn-sm saved-details-toggle" id="toggleSavedDetailsBtn" aria-expanded="false" aria-controls="savedDetailsPreview">View</button>
+                    <button type="button" class="btn btn-outline btn-sm saved-details-forget" id="forgetSavedDetailsBtn" aria-label="Forget saved details on this device">Forget</button>
+                  </div>
+                </div>
+                <div class="saved-details-preview" id="savedDetailsPreview" hidden>
+                  <p class="saved-details-meta" id="savedDetailsMeta"></p>
+                </div>
+              </div>
+
               <fieldset class="form-section">
                 <legend>Delivery Details</legend>
 
@@ -865,6 +882,14 @@
                   </div>
                 </div>
               </fieldset>
+
+              <label class="remember-details-box" for="rememberCheckoutDetails">
+                <input type="checkbox" id="rememberCheckoutDetails" name="rememberCheckoutDetails">
+                <span class="remember-details-copy">
+                  <strong>Remember my details on this device</strong>
+                  <small>Store your contact, shipping, and payment preferences locally on this device for faster future checkouts.</small>
+                </span>
+              </label>
             </div>
 
             <aside class="order-summary" aria-label="Order summary">
@@ -991,16 +1016,6 @@
         </div>
 
         <div class="receipt-status-note" id="receiptStatusNote" hidden role="status"></div>
-
-        <!-- Post-Order Customer Rating & Review -->
-        <section class="order-review-section" id="confirmReviewSection" hidden aria-label="Rate your ordered products">
-          <div class="order-review-header">
-            <p class="eyebrow">Customer Feedback</p>
-            <h3>Rate Your <em>Products</em></h3>
-            <p class="order-review-lead">Share your thoughts about the items you ordered to help fellow eco-conscious shoppers.</p>
-          </div>
-          <div class="order-review-list" id="confirmReviewList"></div>
-        </section>
 
         <div class="confirm-actions">
           <button type="button" class="btn btn-primary" id="downloadReceiptBtn">
@@ -1298,12 +1313,17 @@
           </div>
         </div>
 
-        <!-- Order Tracker Customer Rating & Review -->
+        <!-- Order Tracker Customer Rating & Review (Unlocked on Delivered) -->
+        <div class="track-review-locked" id="trackReviewLockedNote" hidden role="note">
+          <span class="track-review-locked-icon" aria-hidden="true">★</span>
+          <p>Product ratings unlock once your order is <strong>delivered</strong>. We’ll also send you an email with a quick rating link as soon as it arrives.</p>
+        </div>
+
         <section class="order-review-section" id="trackReviewSection" hidden aria-label="Rate your ordered products">
           <div class="order-review-header">
             <p class="eyebrow">Customer Feedback</p>
             <h3>Rate Your <em>Products</em></h3>
-            <p class="order-review-lead">Leave a star rating and comment for any item in this order.</p>
+            <p class="order-review-lead">Your order has been delivered! Share your thoughts on fit, fabric, or quality to help fellow shoppers.</p>
           </div>
           <div class="order-review-list" id="trackReviewList"></div>
         </section>
@@ -1327,7 +1347,7 @@
       </div>
 
       <footer class="reviews-modal-footer">
-        <p>Ordered this item? Use <strong>Track Order</strong> with your Tracking ID to leave a verified review.</p>
+        <p>Ordered this item? Once delivered, use <strong>Track Order</strong> with your Tracking ID to leave a verified review.</p>
         <button type="button" class="btn btn-outline btn-sm" id="reviewsOpenTrackBtn">Track Order &amp; Review</button>
       </footer>
     </div>
@@ -1359,7 +1379,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="../assets/js/confirm-modal.js"></script>
-  <script src="../assets/js/script.js"></script>
+  <script src="../assets/js/script.js?v=20261206"></script>
   <script src="../assets/js/assistant.js" data-api-url="../api/assistant.php" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js" defer></script>
   <script src="../assets/js/sienna-enhancements.js" defer></script>

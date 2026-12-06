@@ -412,7 +412,7 @@ function lt_send_order_confirmation_email(array $order): array
         . '</table>';
 
     $appUrl   = rtrim(env('APP_URL', ''), '/');
-    $trackUrl = $appUrl !== '' ? $appUrl . '/pages/shop.html' : null;
+    $trackUrl = $appUrl !== '' ? $appUrl . '/pages/shop.html?track=' . rawurlencode($trackingId) : null;
 
     $html = lt_render_email_layout(
         'Your Leafs & Thread order #' . $trackingId . ' has been received.',
@@ -539,6 +539,19 @@ function lt_send_order_status_email(array $order, string $newStatus, string $not
             . "- Instagram: https://www.instagram.com/leaf.and.thread/\n";
     }
 
+    $reviewBlockHtml = '';
+    $reviewBlockTxt  = '';
+    if ($newStatus === 'delivered') {
+        $reviewBlockHtml = '<div style="margin-top:18px;padding:16px 18px;background-color:#FFFFFF;border:1px solid #EADEC9;border-left:3px solid #4B5320;border-radius:8px;font-size:13px;line-height:1.6;color:#333333;">'
+            . '  <div style="font-size:16px;letter-spacing:2px;color:#D4A373;margin-bottom:6px;">&#9733;&#9733;&#9733;&#9733;&#9733;</div>'
+            . '  <div style="font-weight:700;color:#4B5320;margin-bottom:4px;">How did we do? Rate your items</div>'
+            . '  <p style="margin:0;">Now that your order has arrived, we would love to hear your thoughts on the fit, fabric, and quality. Tap the button below to open your order and leave a quick review.</p>'
+            . '</div>';
+
+        $reviewBlockTxt = "\nHow did we do? Rate your items:\n"
+            . "Now that your order has arrived, we would love to hear your thoughts on the fit, fabric, and quality.\n";
+    }
+
     $bodyHtml = '<p style="margin:0 0 14px 0;">Hi ' . lt_mail_esc($customerName) . ',</p>'
         . '<p style="margin:0 0 18px 0;">' . lt_mail_esc($meta['message']) . '</p>'
         . '<div style="background-color:#FAF7F1;border:1px solid #EADEC9;border-radius:8px;padding:16px 18px;">'
@@ -549,15 +562,24 @@ function lt_send_order_status_email(array $order, string $newStatus, string $not
         . ($totalAmount > 0 ? '<div style="font-size:12px;color:#666666;margin-top:6px;">Order Total: <strong>' . lt_mail_esc(lt_mail_peso($totalAmount)) . '</strong>' . ($paymentMethod !== '' ? ' &middot; ' . lt_mail_esc($paymentMethod) : '') . '</div>' : '')
         . $noteBlock
         . '</div>'
+        . $reviewBlockHtml
         . $supportBlockHtml;
 
-    $appUrl   = rtrim(env('APP_URL', ''), '/');
-    $ctaUrl   = $appUrl !== ''
-        ? ($newStatus === 'rejected' ? $appUrl . '/pages/shop.html#contact' : $appUrl . '/pages/shop.html')
-        : null;
-    $ctaLabel = $ctaUrl !== null
-        ? ($newStatus === 'rejected' ? 'Visit Leafs & Thread' : 'View Order Tracker')
-        : null;
+    $appUrl = rtrim(env('APP_URL', ''), '/');
+    $ctaUrl = null;
+    $ctaLabel = null;
+    if ($appUrl !== '') {
+        if ($newStatus === 'rejected') {
+            $ctaUrl   = $appUrl . '/pages/shop.html#contact';
+            $ctaLabel = 'Visit Leafs & Thread';
+        } elseif ($newStatus === 'delivered') {
+            $ctaUrl   = $appUrl . '/pages/shop.html?track=' . rawurlencode($trackingId) . '&rate=1';
+            $ctaLabel = 'Rate Your Products';
+        } else {
+            $ctaUrl   = $appUrl . '/pages/shop.html?track=' . rawurlencode($trackingId);
+            $ctaLabel = 'View Order Tracker';
+        }
+    }
 
     $html = lt_render_email_layout(
         'Order #' . $trackingId . ' is now ' . $meta['label'] . '.',
@@ -568,13 +590,18 @@ function lt_send_order_status_email(array $order, string $newStatus, string $not
         $ctaUrl
     );
 
+    $ctaTextPrefix = $newStatus === 'rejected'
+        ? 'Visit Leafs & Thread: '
+        : ($newStatus === 'delivered' ? 'Rate your products at: ' : 'Track your order at: ');
+
     $text = "Hi {$customerName},\n\n"
         . $meta['message'] . "\n\n"
         . "Tracking ID: {$trackingId}\n"
         . "New Status: {$meta['label']}\n"
         . (trim($note) !== '' ? "Note: " . trim($note) . "\n" : '')
+        . $reviewBlockTxt
         . $supportBlockTxt
-        . ($ctaUrl !== null ? "\n" . ($newStatus === 'rejected' ? 'Visit Leafs & Thread: ' : 'Track your order at: ') . "{$ctaUrl}\n" : '');
+        . ($ctaUrl !== null ? "\n" . $ctaTextPrefix . "{$ctaUrl}\n" : '');
 
     return lt_send_brevo_email([
         'to_email' => $toEmail,

@@ -192,10 +192,18 @@ try {
             ]);
         }
 
-        if (($order['order_status'] ?? '') === 'rejected') {
+        $orderStatus = (string)($order['order_status'] ?? '');
+        if ($orderStatus === 'rejected') {
             reviews_respond(422, [
                 'success' => false,
                 'message' => 'Reviews cannot be submitted for rejected orders.',
+            ]);
+        }
+
+        if ($orderStatus !== 'delivered') {
+            reviews_respond(422, [
+                'success' => false,
+                'message' => 'Product ratings are available once your order has been marked as delivered.',
             ]);
         }
 
