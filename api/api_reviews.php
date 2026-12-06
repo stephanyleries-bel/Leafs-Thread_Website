@@ -161,6 +161,7 @@ try {
         $productSku = trim((string)($data['product_sku'] ?? ''));
         $rating = isset($data['rating']) && is_numeric($data['rating']) ? (int)$data['rating'] : 0;
         $comment = trim((string)($data['comment'] ?? ''));
+        $contactVerify = trim((string)($data['contact_verify'] ?? ''));
 
         if ($trackingId === '' || !preg_match('/^LT-[A-Z0-9]{4,12}$/', $trackingId)) {
             reviews_respond(422, ['success' => false, 'message' => 'Please provide a valid Order Tracking ID.']);
@@ -171,13 +172,16 @@ try {
         if ($rating < 1 || $rating > 5) {
             reviews_respond(422, ['success' => false, 'message' => 'Please select a star rating from 1 to 5.']);
         }
+        if ($contactVerify === '' || mb_strlen($contactVerify) > 190) {
+            reviews_respond(422, ['success' => false, 'message' => 'Please enter your order email or the last 4 digits of your mobile number to verify ownership.']);
+        }
         if (mb_strlen($comment) > 1000) {
             $comment = mb_substr($comment, 0, 1000);
         }
 
         // Verify order exists and is not rejected
         $orderStmt = $pdo->prepare(
-            'SELECT tracking_id, customer_name, items_json, order_status
+            'SELECT tracking_id, customer_name, customer_email, mobile_number, items_json, order_status
              FROM orders
              WHERE tracking_id = :tid
              LIMIT 1'
@@ -189,6 +193,31 @@ try {
             reviews_respond(404, [
                 'success' => false,
                 'message' => 'Order #' . $trackingId . ' was not found.',
+            ]);
+        }
+
+        // Verify reviewer owns this order (matches order email or mobile number / last 4 digits)
+        $orderEmail  = strtolower(trim((string)($order['customer_email'] ?? '')));
+        $orderDigits = preg_replace('/\D/', '', (string)($order['mobile_number'] ?? '')) ?? '';
+        $inputLower  = strtolower($contactVerify);
+        $inputDigits = preg_replace('/\D/', '', $contactVerify) ?? '';
+
+        $emailMatches  = ($orderEmail !== '' && hash_equals($orderEmail, $inputLower));
+        $mobileMatches = false;
+        if ($orderDigits !== '' && strlen($inputDigits) >= 4) {
+            if (strlen($inputDigits) === 4) {
+                $mobileMatches = hash_equals(substr($orderDigits, -4), $inputDigits);
+            } else {
+                $orderNorm = normalize_phone_number((string)($order['mobile_number'] ?? ''), false);
+                $inputNorm = normalize_phone_number($contactVerify, false);
+                $mobileMatches = hash_equals($orderNorm, $inputNorm) || str_ends_with($orderDigits, $inputDigits);
+            }
+        }
+
+        if (!$emailMatches && !$mobileMatches) {
+            reviews_respond(403, [
+                'success' => false,
+                'message' => 'Verification failed. Enter the email address or last 4 digits of the mobile number used on order #' . $trackingId . '.',
             ]);
         }
 

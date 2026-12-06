@@ -93,6 +93,7 @@ if (!$rl['allowed']) {
 
 try {
     ensure_portal_tables($pdo);
+    expire_stale_pending_orders($pdo);
     $prodRows = $pdo->query('SELECT sku, name, price, variants_json FROM products')->fetchAll();
     if (!empty($prodRows)) {
         $CATALOGUE = [];
@@ -122,11 +123,52 @@ $deliveryCountry     = clean_text($data['delivery_country'] ?? '', 80);
 $deliveryAddress     = clean_text($data['delivery_address'] ?? '', 1000);
 $orderNotes      = clean_text($data['order_notes'] ?? '', 1000);
 $paymentMethod       = clean_text($data['payment_method'] ?? '', 20);
-$gcashReference      = preg_replace('/\s+/', '', clean_text($data['gcash_reference'] ?? '', 30)) ?? '';
+$gcashReference      = strtoupper(preg_replace('/\s+/', '', clean_text($data['gcash_reference'] ?? '', 30)) ?? '');
 $voucherCode         = strtoupper(clean_text($data['voucher_code'] ?? '', 40));
 $shippingVoucherCode = strtoupper(clean_text($data['shipping_voucher_code'] ?? '', 40));
+$idempotencyKeyRaw   = clean_text($data['idempotency_key'] ?? '', 64);
+$idempotencyKey      = ($idempotencyKeyRaw !== '' && preg_match('/^[A-Za-z0-9_-]{16,64}$/', $idempotencyKeyRaw))
+    ? $idempotencyKeyRaw
+    : null;
 $items               = $data['items_json'] ?? null;
 $clientTotal         = $data['total_amount'] ?? null;
+
+// Idempotency check: if this checkout attempt already succeeded, return the existing order
+if ($idempotencyKey !== null) {
+    try {
+        $idemStmt = $pdo->prepare(
+            'SELECT tracking_id, order_status, items_json, total_amount, voucher_code, discount_amount,
+                    shipping_voucher_code, shipping_discount_amount, created_at
+             FROM orders
+             WHERE idempotency_key = :ikey
+             LIMIT 1'
+        );
+        $idemStmt->execute([':ikey' => $idempotencyKey]);
+        $existingOrder = $idemStmt->fetch();
+        if ($existingOrder) {
+            $exDecoded = json_decode((string)($existingOrder['items_json'] ?? ''), true);
+            respond(200, [
+                'success'                  => true,
+                'idempotent_replay'        => true,
+                'tracking_id'              => (string)$existingOrder['tracking_id'],
+                'order_status'             => (string)$existingOrder['order_status'],
+                'subtotal'                 => (float)($exDecoded['subtotal'] ?? $existingOrder['total_amount']),
+                'shipping'                 => (float)($exDecoded['shipping'] ?? 0),
+                'voucher_code'             => $existingOrder['voucher_code'] ?: null,
+                'voucher_label'            => $exDecoded['voucher_label'] ?? null,
+                'discount_amount'          => (float)($existingOrder['discount_amount'] ?? 0),
+                'shipping_voucher_code'    => $existingOrder['shipping_voucher_code'] ?: null,
+                'shipping_voucher_label'   => $exDecoded['shipping_voucher_label'] ?? null,
+                'shipping_discount_amount' => (float)($existingOrder['shipping_discount_amount'] ?? 0),
+                'total_amount'             => (float)$existingOrder['total_amount'],
+                'email_sent'               => false,
+                'created_at'               => date('c', strtotime((string)$existingOrder['created_at']) ?: time()),
+            ]);
+        }
+    } catch (Throwable $e) {
+        lt_log_warning('Idempotency lookup skipped: ' . $e->getMessage());
+    }
+}
 
 // items_json may arrive as an array or as a JSON string
 if (is_string($items)) {
@@ -161,6 +203,8 @@ if ($mobileDigits === '') {
     $errors['mobile_number'] = 'Enter a valid international phone number (7–15 digits, e.g. +1 555 234 5678).';
 }
 
+$normalizedMobile = normalize_phone_number($mobileDigits, $isPhilippines);
+
 if ($deliveryAddress === '' || mb_strlen($deliveryAddress) < 10) {
     $errors['delivery_address'] = 'Complete delivery address is required.';
 }
@@ -187,6 +231,9 @@ if ($clientTotal === null || $clientTotal === '' || !is_numeric($clientTotal) ||
 $cleanItems     = [];
 $subtotal       = 0;
 $requestedByKey = [];
+$totalQtyCount  = 0;
+$MAX_QTY_PER_LINE = 10;
+$MAX_QTY_PER_ORDER = 25;
 
 if (!is_array($items) || count($items) === 0) {
     $errors['items_json'] = 'Your cart is empty.';
@@ -196,8 +243,17 @@ if (!is_array($items) || count($items) === 0) {
         $size = is_array($item) ? (string)($item['size'] ?? '') : '';
         $qty  = is_array($item) ? (int)($item['qty'] ?? 0) : 0;
 
-        if (!isset($CATALOGUE[$id]) || !in_array($size, $VALID_SIZES, true) || $qty < 1 || $qty > 99) {
+        if (!isset($CATALOGUE[$id]) || !in_array($size, $VALID_SIZES, true) || $qty < 1) {
             $errors['items_json'] = 'One or more cart items are invalid.';
+            break;
+        }
+        if ($qty > $MAX_QTY_PER_LINE) {
+            $errors['items_json'] = 'Maximum of ' . $MAX_QTY_PER_LINE . ' units per item/size is allowed per order. Contact us for bulk orders.';
+            break;
+        }
+        $totalQtyCount += $qty;
+        if ($totalQtyCount > $MAX_QTY_PER_ORDER) {
+            $errors['items_json'] = 'Maximum of ' . $MAX_QTY_PER_ORDER . ' total items per order is allowed. Contact us for wholesale orders.';
             break;
         }
 
@@ -238,7 +294,7 @@ $appliedShippingVoucher = null;
 $shippingVoucherLabel   = '';
 
 if ($voucherCode !== '' && !isset($errors['items_json'])) {
-    $voucherEval = evaluate_voucher($pdo, $voucherCode, (float)$subtotal, (float)$shipping, $customerEmail, $mobileDigits, null, 'item');
+    $voucherEval = evaluate_voucher($pdo, $voucherCode, (float)$subtotal, (float)$shipping, $customerEmail, $normalizedMobile, null, 'item');
     if (!$voucherEval['valid']) {
         $errors['voucher_code'] = (string)$voucherEval['message'];
     } else {
@@ -250,7 +306,7 @@ if ($voucherCode !== '' && !isset($errors['items_json'])) {
 }
 
 if ($shippingVoucherCode !== '' && !isset($errors['items_json'])) {
-    $shipEval = evaluate_voucher($pdo, $shippingVoucherCode, (float)$subtotal, (float)$shipping, $customerEmail, $mobileDigits, null, 'shipping');
+    $shipEval = evaluate_voucher($pdo, $shippingVoucherCode, (float)$subtotal, (float)$shipping, $customerEmail, $normalizedMobile, null, 'shipping');
     if (!$shipEval['valid']) {
         $errors['shipping_voucher_code'] = (string)$shipEval['message'];
     } else {
@@ -277,8 +333,6 @@ if (!empty($errors)) {
 }
 
 /* ---------- Insert order, redeem vouchers & deduct per-size stock atomically ---------- */
-$pdo = get_db();
-
 $itemsJson = json_encode([
     'items'                    => $cleanItems,
     'subtotal'                 => $subtotal,
@@ -296,23 +350,45 @@ $initialStatus = ($paymentMethod === 'COD') ? 'confirmed' : 'pending_verificatio
 $sql = 'INSERT INTO orders
           (tracking_id, customer_name, customer_email, mobile_number, delivery_address, order_notes,
            items_json, total_amount, payment_method, gcash_reference, order_status,
-           voucher_code, discount_amount, shipping_voucher_code, shipping_discount_amount)
+           voucher_code, discount_amount, shipping_voucher_code, shipping_discount_amount, idempotency_key)
         VALUES
           (:tracking_id, :customer_name, :customer_email, :mobile_number, :delivery_address, :order_notes,
            :items_json, :total_amount, :payment_method, :gcash_reference, :order_status,
-           :voucher_code, :discount_amount, :shipping_voucher_code, :shipping_discount_amount)';
+           :voucher_code, :discount_amount, :shipping_voucher_code, :shipping_discount_amount, :idempotency_key)';
 
 $stmt       = $pdo->prepare($sql);
 $lockProd   = $pdo->prepare('SELECT id, name, price, variants_json FROM products WHERE sku = :sku FOR UPDATE');
 $updateProd = $pdo->prepare('UPDATE products SET variants_json = :variants WHERE id = :id');
 $lockVouch  = $pdo->prepare('SELECT * FROM vouchers WHERE code = :code FOR UPDATE');
 $incVouch   = $pdo->prepare('UPDATE vouchers SET used_count = used_count + 1 WHERE id = :id');
+$dupRefStmt = $pdo->prepare(
+    'SELECT tracking_id FROM orders
+     WHERE gcash_reference = :ref
+       AND COALESCE(order_status, "") <> "rejected"
+     LIMIT 1
+     FOR UPDATE'
+);
 
 $trackingId  = '';
 $maxAttempts = 10;
 
 try {
     $pdo->beginTransaction();
+
+    // Prevent reusing the same GCash / InstaPay payment reference across active/completed orders
+    if ($gcashReference !== '') {
+        $dupRefStmt->execute([':ref' => $gcashReference]);
+        if ($dupRefStmt->fetch()) {
+            $pdo->rollBack();
+            respond(422, [
+                'success' => false,
+                'message' => 'This payment reference number has already been used on another order.',
+                'errors'  => [
+                    'gcash_reference' => 'This payment reference number has already been used. Please check your receipt or enter a unique reference number.',
+                ],
+            ]);
+        }
+    }
 
     // Lock and re-verify both vouchers atomically so one-time / limited vouchers cannot be double-redeemed
     $vouchersToRedeem = [];
@@ -333,7 +409,7 @@ try {
             (float)$subtotal,
             (float)$shipping,
             $customerEmail,
-            $mobileDigits,
+            $normalizedMobile,
             is_array($lockedVoucher) ? $lockedVoucher : null,
             $vr['scope']
         );
@@ -398,7 +474,7 @@ try {
                 ':tracking_id'              => $trackingId,
                 ':customer_name'            => $customerName,
                 ':customer_email'           => $customerEmail,
-                ':mobile_number'            => $mobileDigits,
+                ':mobile_number'            => $normalizedMobile,
                 ':delivery_address'         => $deliveryAddress,
                 ':order_notes'              => $orderNotes !== '' ? $orderNotes : null,
                 ':items_json'               => $itemsJson,
@@ -410,11 +486,45 @@ try {
                 ':discount_amount'          => number_format($discountAmount, 2, '.', ''),
                 ':shipping_voucher_code'    => $appliedShippingVoucher ? $shippingVoucherCode : null,
                 ':shipping_discount_amount' => number_format($shippingDiscountAmount, 2, '.', ''),
+                ':idempotency_key'          => $idempotencyKey,
             ]);
             break; // success
         } catch (PDOException $e) {
-            if ((string)$e->getCode() === '23000' && $attempt < $maxAttempts) {
-                continue;
+            if ((string)$e->getCode() === '23000') {
+                // If duplicate idempotency_key (concurrent double-submit), roll back and return the existing order
+                if ($idempotencyKey !== null && stripos($e->getMessage(), 'uq_orders_idempotency') !== false) {
+                    $pdo->rollBack();
+                    $replay = $pdo->prepare(
+                        'SELECT tracking_id, order_status, items_json, total_amount, voucher_code, discount_amount,
+                                shipping_voucher_code, shipping_discount_amount, created_at
+                         FROM orders WHERE idempotency_key = :ikey LIMIT 1'
+                    );
+                    $replay->execute([':ikey' => $idempotencyKey]);
+                    $ex = $replay->fetch();
+                    if ($ex) {
+                        $exDec = json_decode((string)($ex['items_json'] ?? ''), true);
+                        respond(200, [
+                            'success'                  => true,
+                            'idempotent_replay'        => true,
+                            'tracking_id'              => (string)$ex['tracking_id'],
+                            'order_status'             => (string)$ex['order_status'],
+                            'subtotal'                 => (float)($exDec['subtotal'] ?? $ex['total_amount']),
+                            'shipping'                 => (float)($exDec['shipping'] ?? 0),
+                            'voucher_code'             => $ex['voucher_code'] ?: null,
+                            'voucher_label'            => $exDec['voucher_label'] ?? null,
+                            'discount_amount'          => (float)($ex['discount_amount'] ?? 0),
+                            'shipping_voucher_code'    => $ex['shipping_voucher_code'] ?: null,
+                            'shipping_voucher_label'   => $exDec['shipping_voucher_label'] ?? null,
+                            'shipping_discount_amount' => (float)($ex['shipping_discount_amount'] ?? 0),
+                            'total_amount'             => (float)$ex['total_amount'],
+                            'email_sent'               => false,
+                            'created_at'               => date('c', strtotime((string)$ex['created_at']) ?: time()),
+                        ]);
+                    }
+                }
+                if ($attempt < $maxAttempts) {
+                    continue;
+                }
             }
             throw $e;
         }

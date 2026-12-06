@@ -387,8 +387,9 @@ function lt_send_order_confirmation_email(array $order): array
     }
     $totalsHtml .= '<tr><td colspan="2" style="padding:10px 8px 4px;font-size:15px;font-weight:700;color:#1E1E1E;text-align:right;border-top:2px solid #EADEC9;">Total</td><td style="padding:10px 8px 4px;font-size:15px;font-weight:700;color:#4B5320;text-align:right;border-top:2px solid #EADEC9;white-space:nowrap;">' . lt_mail_esc(lt_mail_peso($totalAmount)) . '</td></tr>';
 
-    $paymentDisplay = $paymentMethod === 'GCash'
-        ? 'GCash' . ($gcashRef !== '' ? ' (Ref: ' . $gcashRef . ')' : '')
+    $isOnlinePay = ($paymentMethod === 'GCash' || $paymentMethod === 'Online Payment');
+    $paymentDisplay = $isOnlinePay
+        ? ($paymentMethod === 'GCash' ? 'GCash' : 'Online Payment (InstaPay / QR Ph)') . ($gcashRef !== '' ? ' (Ref: ' . $gcashRef . ')' : '')
         : 'Cash on Delivery (COD)';
 
     $bodyHtml = '<p style="margin:0 0 14px 0;">Hi ' . lt_mail_esc($customerName) . ',</p>'
@@ -648,6 +649,47 @@ function lt_send_manager_reset_otp_email(string $toEmail, string $managerName, s
         'html'     => $html,
         'text'     => $text,
         'tags'     => ['manager-password-reset'],
+    ]);
+}
+
+/**
+ * 4) Sends a 6-digit OTP verification email to confirm an applicant's email
+ *    before their Manager Application is submitted for Main Manager approval.
+ */
+function lt_send_manager_signup_otp_email(string $toEmail, string $applicantName, string $otpCode, int $ttlMinutes = 15): array
+{
+    $name = trim($applicantName) !== '' ? trim($applicantName) : 'Applicant';
+
+    $bodyHtml = '<p style="margin:0 0 14px 0;">Hi ' . lt_mail_esc($name) . ',</p>'
+        . '<p style="margin:0 0 18px 0;">Thank you for applying for a Leafs &amp; Thread Manager account. Before your application is sent to the Main Manager for approval, please verify that this email address belongs to you by entering the 6-digit code below:</p>'
+        . '<div style="background-color:#FAF7F1;border:1px solid #EADEC9;border-radius:10px;padding:20px;text-align:center;margin:18px 0;">'
+        . '  <div style="font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#7A6A53;margin-bottom:8px;">Email Verification Code (OTP)</div>'
+        . '  <div style="font-family:\'Courier New\',monospace;font-size:32px;font-weight:700;letter-spacing:8px;color:#4B5320;">' . lt_mail_esc($otpCode) . '</div>'
+        . '  <div style="font-size:12px;color:#666666;margin-top:10px;">This code expires in <strong>' . $ttlMinutes . ' minutes</strong>.</div>'
+        . '</div>'
+        . '<p style="margin:14px 0 0 0;font-size:13px;color:#666666;">If you did not submit a manager application on Leafs &amp; Thread, you can safely ignore this email — no account will be created.</p>';
+
+    $html = lt_render_email_layout(
+        'Your Leafs & Thread email verification code is ' . $otpCode . '.',
+        'Manager Application Verification',
+        'Verify Your Email Address',
+        $bodyHtml
+    );
+
+    $text = "Hi {$name},\n\n"
+        . "Thank you for applying for a Leafs & Thread Manager account.\n"
+        . "Your 6-digit email verification code is: {$otpCode}\n"
+        . "This code expires in {$ttlMinutes} minutes.\n\n"
+        . "Once verified, your application will be submitted for Main Manager approval.\n"
+        . "If you did not apply, you can safely ignore this email.\n";
+
+    return lt_send_brevo_email([
+        'to_email' => $toEmail,
+        'to_name'  => $name,
+        'subject'  => 'Verify Your Manager Application Email — Leafs & Thread',
+        'html'     => $html,
+        'text'     => $text,
+        'tags'     => ['manager-signup-verify'],
     ]);
 }
 

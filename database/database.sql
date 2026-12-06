@@ -30,9 +30,12 @@ CREATE TABLE IF NOT EXISTS orders (
   shipping_discount_amount DECIMAL(10,2)  NOT NULL DEFAULT 0.00,
   created_at               TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   archived_at              DATETIME       NULL DEFAULT NULL,
+  idempotency_key          VARCHAR(64)    NULL DEFAULT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_tracking_id (tracking_id),
-  KEY idx_orders_archived (archived_at)
+  UNIQUE KEY uq_orders_idempotency (idempotency_key),
+  KEY idx_orders_archived (archived_at),
+  KEY idx_orders_gcash_ref (gcash_reference)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS vouchers (
@@ -134,6 +137,21 @@ CREATE TABLE IF NOT EXISTS admin_password_resets (
   PRIMARY KEY (id),
   KEY idx_reset_email (email),
   KEY idx_reset_expires (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS admin_signup_verifications (
+  id                INT UNSIGNED     NOT NULL AUTO_INCREMENT,
+  full_name         VARCHAR(150)     NOT NULL,
+  email             VARCHAR(190)     NOT NULL,
+  password_hash     VARCHAR(255)     NOT NULL,
+  otp_hash          VARCHAR(255)     NOT NULL,
+  attempts          TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  expires_at        DATETIME         NOT NULL,
+  used_at           DATETIME         NULL,
+  created_at        TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_signup_ver_email (email),
+  KEY idx_signup_ver_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS product_reviews (

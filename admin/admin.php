@@ -9,7 +9,6 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/config/db.php';
-require_once dirname(__DIR__) . '/config/mailer.php';
 
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 $sessionExpired = start_secure_session();
@@ -438,177 +437,6 @@ try {
                     );
                 }
             }
-        } elseif ($action === 'update_order_status') {
-            $orderId   = (int)($_POST['order_id'] ?? 0);
-            $newStatus = trim((string)($_POST['new_status'] ?? ''));
-            $note      = mb_substr(trim((string)($_POST['status_note'] ?? '')), 0, 255);
-            $allowed   = ['confirmed', 'shipped', 'delivered', 'rejected'];
-
-            if ($orderId <= 0 || !in_array($newStatus, $allowed, true)) {
-                $flashError = 'Invalid order status update request.';
-            } else {
-                $pdo->beginTransaction();
-                $selOrd = $pdo->prepare('SELECT id, tracking_id, customer_name, customer_email, total_amount, payment_method, order_status, items_json, voucher_code, shipping_voucher_code FROM orders WHERE id = :id FOR UPDATE');
-                $selOrd->execute([':id' => $orderId]);
-                $ordRow = $selOrd->fetch();
-
-                if (!$ordRow) {
-                    $pdo->rollBack();
-                    $flashError = 'Order not found.';
-                } else {
-                    $prevStatus = (string)($ordRow['order_status'] ?? 'pending_verification');
-
-                    if ($prevStatus === 'rejected') {
-                        $pdo->rollBack();
-                        $flashError = 'Order #' . $ordRow['tracking_id'] . ' was already rejected and cannot be modified.';
-                    } else {
-                        // Restore per-size stock automatically when rejecting/cancelling an order
-                        if ($newStatus === 'rejected') {
-                            if ($note === '') {
-                                $note = 'Payment reference number could not be verified.';
-                            }
-                            $decoded = json_decode((string)$ordRow['items_json'], true);
-                            $ordItems = is_array($decoded['items'] ?? null) ? $decoded['items'] : [];
-                            $restoreBySku = [];
-                            foreach ($ordItems as $ci) {
-                                $sku = (string)($ci['id'] ?? '');
-                                $sz  = (string)($ci['size'] ?? '');
-                                $qty = (int)($ci['qty'] ?? 0);
-                                if ($sku !== '' && in_array($sz, ['S', 'M', 'L', 'XL'], true) && $qty > 0) {
-                                    $restoreBySku[$sku][$sz] = ($restoreBySku[$sku][$sz] ?? 0) + $qty;
-                                }
-                            }
-                            $lockP = $pdo->prepare('SELECT id, price, variants_json FROM products WHERE sku = :sku FOR UPDATE');
-                            $updP  = $pdo->prepare('UPDATE products SET variants_json = :variants WHERE id = :id');
-                            foreach ($restoreBySku as $sku => $szMap) {
-                                $lockP->execute([':sku' => $sku]);
-                                $pRow = $lockP->fetch();
-                                if (!$pRow) {
-                                    continue;
-                                }
-                                $vars = normalize_product_variants($pRow['variants_json'] ?? null, (float)$pRow['price']);
-                                foreach ($szMap as $sz => $q) {
-                                    $vars[$sz]['stock'] = (int)($vars[$sz]['stock'] ?? 0) + $q;
-                                }
-                                $updP->execute([
-                                    ':variants' => json_encode($vars),
-                                    ':id'       => (int)$pRow['id'],
-                                ]);
-                            }
-
-                            // Restore voucher redemption slots if this order used item and/or shipping vouchers
-                            $restV = $pdo->prepare(
-                                'UPDATE vouchers SET used_count = GREATEST(0, used_count - 1) WHERE code = :code'
-                            );
-                            foreach (['voucher_code', 'shipping_voucher_code'] as $vCol) {
-                                $usedCode = trim((string)($ordRow[$vCol] ?? ''));
-                                if ($usedCode !== '') {
-                                    $restV->execute([':code' => $usedCode]);
-                                }
-                            }
-                        }
-
-                        $updOrd = $pdo->prepare(
-                            'UPDATE orders SET order_status = :status, status_note = :note WHERE id = :id'
-                        );
-                        $updOrd->execute([
-                            ':status' => $newStatus,
-                            ':note'   => $note !== '' ? $note : null,
-                            ':id'     => $orderId,
-                        ]);
-                        $pdo->commit();
-
-                        $labels = [
-                            'confirmed' => 'Payment accepted — order #' . $ordRow['tracking_id'] . ' is now ready for shipping.',
-                            'shipped'   => 'Order #' . $ordRow['tracking_id'] . ' marked as Shipped.',
-                            'delivered' => 'Order #' . $ordRow['tracking_id'] . ' marked as Delivered.',
-                            'rejected'  => 'Order #' . $ordRow['tracking_id'] . ' rejected and item stock restored.',
-                        ];
-                        $flashSuccess = $labels[$newStatus] ?? 'Order updated.';
-                        $auditOrderLabels = [
-                            'confirmed' => 'Confirmed Order',
-                            'shipped'   => 'Marked Order Shipped',
-                            'delivered' => 'Marked Order Delivered',
-                            'rejected'  => 'Rejected Order',
-                        ];
-                        $orderDetail = sprintf(
-                            'Changed order #%s status from "%s" to "%s"%s.',
-                            (string)$ordRow['tracking_id'],
-                            $prevStatus,
-                            $newStatus,
-                            $note !== '' ? ' (Note: ' . $note . ')' : ''
-                        );
-                        $recordAudit(
-                            'orders',
-                            $auditOrderLabels[$newStatus] ?? 'Updated Order Status',
-                            'order',
-                            (string)$ordRow['tracking_id'],
-                            $orderDetail
-                        );
-
-                        $custEmail = trim((string)($ordRow['customer_email'] ?? ''));
-                        if ($prevStatus !== $newStatus && $custEmail !== '' && lt_mailer_is_configured()) {
-                            try {
-                                $mailRes = lt_send_order_status_email([
-                                    'tracking_id'    => (string)$ordRow['tracking_id'],
-                                    'customer_name'  => (string)($ordRow['customer_name'] ?? ''),
-                                    'customer_email' => $custEmail,
-                                    'total_amount'   => $ordRow['total_amount'] ?? 0,
-                                    'payment_method' => (string)($ordRow['payment_method'] ?? ''),
-                                ], $newStatus, $note);
-                                if (!empty($mailRes['ok'])) {
-                                    $flashSuccess .= ' Email update sent to customer.';
-                                }
-                            } catch (Throwable $mailEx) {
-                                lt_log_exception($mailEx, 'Order status email failed');
-                            }
-                        }
-                    }
-                }
-            }
-        } elseif ($action === 'delete_order') {
-            $orderId = (int)($_POST['order_id'] ?? 0);
-            if ($orderId <= 0) {
-                $flashError = 'Invalid order selected for deletion.';
-            } else {
-                $pdo->beginTransaction();
-                $selOrd = $pdo->prepare('SELECT id, tracking_id, customer_name, total_amount, payment_method, order_status FROM orders WHERE id = :id FOR UPDATE');
-                $selOrd->execute([':id' => $orderId]);
-                $ordRow = $selOrd->fetch();
-
-                if (!$ordRow) {
-                    $pdo->rollBack();
-                    $flashError = 'Order not found or already deleted.';
-                } else {
-                    $ordStatus = (string)($ordRow['order_status'] ?? '');
-                    if ($ordStatus === '') {
-                        $ordStatus = (($ordRow['payment_method'] ?? '') === 'COD') ? 'confirmed' : 'pending_verification';
-                    }
-                    if (!in_array($ordStatus, ['rejected', 'delivered'], true)) {
-                        $pdo->rollBack();
-                        $flashError = 'Only cancelled, rejected, or delivered orders can be deleted.';
-                    } else {
-                        $delOrd = $pdo->prepare('DELETE FROM orders WHERE id = :id');
-                        $delOrd->execute([':id' => $orderId]);
-                        $pdo->commit();
-                        $trackingId = (string)$ordRow['tracking_id'];
-                        $flashSuccess = 'Order #' . $trackingId . ' has been deleted.';
-                        $recordAudit(
-                            'orders',
-                            'Deleted Order',
-                            'order',
-                            $trackingId,
-                            sprintf(
-                                'Deleted %s order #%s for %s (₱%s).',
-                                $ordStatus,
-                                $trackingId,
-                                (string)($ordRow['customer_name'] ?? 'Customer'),
-                                number_format((float)($ordRow['total_amount'] ?? 0), 2)
-                            )
-                        );
-                    }
-                }
-            }
         } elseif ($action === 'add_voucher') {
             $code = strtoupper(trim((string)($_POST['code'] ?? '')));
             $code = preg_replace('/\s+/', '', $code) ?? '';
@@ -972,8 +800,6 @@ try {
             'toggle_voucher'           => '#vouchers',
             'delete_voucher'           => '#vouchers',
             'update_voucher'           => '#vouchers',
-            'update_order_status'      => '#orders',
-            'delete_order'             => '#orders',
             'delete_review'            => '#reviews',
         ];
         if ($flashSuccess !== '') {
@@ -2170,7 +1996,9 @@ if ($adminInitials === '') {
                       <div class="action-inline order-actions">
                         <?php if ($ordersView === 'archived'): ?>
                           <button type="button" class="btn-restore" data-order-action="restore_order" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>">Restore</button>
-                          <button type="button" class="btn-danger-link" data-order-action="delete_order" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-order-status="<?= h($ordStatus) ?>">Delete</button>
+                          <?php if ($isMainManager && $ordStatus === 'rejected'): ?>
+                            <button type="button" class="btn-danger-link" data-order-action="delete_order" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-order-status="<?= h($ordStatus) ?>">Delete</button>
+                          <?php endif; ?>
                         <?php elseif ($ordStatus === 'pending_verification'): ?>
                           <button type="button" class="btn-approve" data-order-action="update_order_status" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-new-status="confirmed">Accept Payment</button>
                           <button type="button" class="btn-reject" data-order-action="update_order_status" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-new-status="rejected" data-reject-mode="reject">Reject</button>
@@ -2946,6 +2774,8 @@ if ($adminInitials === '') {
           return pages;
         }
 
+        const CAN_DELETE_REJECTED_ORDERS = <?= $isMainManager ? 'true' : 'false' ?>;
+
         function renderOrderActions(o) {
           const st = o.order_status;
           const id = Number(o.id);
@@ -2954,7 +2784,9 @@ if ($adminInitials === '') {
           if (currentView === 'archived') {
             return (
               '<button type="button" class="btn-restore" data-order-action="restore_order" data-order-id="' + id + '" data-tracking-id="' + tid + '">Restore</button>' +
-              '<button type="button" class="btn-danger-link" data-order-action="delete_order" data-order-id="' + id + '" data-tracking-id="' + tid + '" data-order-status="' + escHtml(st) + '">Delete</button>'
+              (CAN_DELETE_REJECTED_ORDERS && st === 'rejected'
+                ? '<button type="button" class="btn-danger-link" data-order-action="delete_order" data-order-id="' + id + '" data-tracking-id="' + tid + '" data-order-status="' + escHtml(st) + '">Delete</button>'
+                : '')
             );
           }
 
@@ -3379,14 +3211,9 @@ if ($adminInitials === '') {
                 order_id: orderId,
               }, rowEl);
             } else if (action === 'delete_order') {
-              const ordStatus = btn.getAttribute('data-order-status') || '';
-              const isDelivered = ordStatus === 'delivered';
               const ok = await window.ltConfirm({
                 title: 'Permanently Delete Order?',
-                message: 'Permanently delete archived order #' + trackingId + '?' +
-                  (isDelivered
-                    ? '\n\nWarning: Because this order was Delivered, deleting it permanently will also remove its amount from Total Revenue and disable customer Track Order for this ID. This cannot be undone.'
-                    : '\n\nThis permanently removes the record from the database and cannot be undone.'),
+                message: 'Permanently delete archived rejected order #' + trackingId + '?\n\nThis permanently removes the record from the database and cannot be undone.',
                 confirmText: 'Yes, Delete Permanently',
                 variant: 'danger',
               });

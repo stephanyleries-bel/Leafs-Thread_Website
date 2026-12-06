@@ -2903,7 +2903,8 @@ h1 em, h2 em, h3 em {
 }
 
 .auth-header h1 {
-  font-size: 2.3rem;
+  font-size: clamp(1.75rem, 6vw, 2.3rem);
+  line-height: 1.15;
   margin: 0.35rem 0 0.5rem;
 }
 
@@ -2914,7 +2915,9 @@ h1 em, h2 em, h3 em {
 
 .auth-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 4px;
   background: var(--bg-canvas);
   padding: 4px;
   border-radius: var(--radius-pill);
@@ -2923,12 +2926,19 @@ h1 em, h2 em, h3 em {
 }
 
 .auth-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
-  padding: 0.6rem 1rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.6rem 0.9rem;
   border-radius: var(--radius-pill);
   font-family: var(--font-ui);
   font-size: 0.9rem;
   font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
   color: var(--text-muted);
   transition: background-color 0.2s var(--ease), color 0.2s var(--ease);
 }
@@ -3142,7 +3152,8 @@ h1 em, h2 em, h3 em {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
 }
 
 .auth-forgot-link {
@@ -3169,7 +3180,46 @@ h1 em, h2 em, h3 em {
   font-size: 1.25rem;
   font-weight: 600;
   letter-spacing: 0.45em;
+  text-indent: 0.45em;
   text-align: center;
+  padding-inline: 0.75rem;
+}
+
+.auth-card .btn-block {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+  min-height: 46px;
+}
+
+@media (max-width: 480px) {
+  .auth-tab {
+    padding: 0.55rem 0.65rem;
+    font-size: 0.84rem;
+  }
+
+  .otp-input {
+    font-size: 1.15rem;
+    letter-spacing: 0.3em;
+    text-indent: 0.3em;
+  }
+
+  .portal-topbar-inner {
+    justify-content: center;
+    text-align: center;
+  }
+}
+
+@media (max-width: 380px) {
+  .auth-card {
+    padding: 1.35rem 1rem;
+    border-radius: var(--radius-md);
+  }
+
+  .auth-tab {
+    padding: 0.5rem 0.45rem;
+    font-size: 0.78rem;
+  }
 }
 
 .auth-switch {
@@ -10172,12 +10222,33 @@ html.lt-dark-mode .star-pick-btn.is-active {
   color: #E0A84C;
 }
 
+.order-review-verify {
+  width: 100%;
+  min-height: 42px;
+  margin-bottom: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: #FFFFFF;
+  color: var(--text-dark);
+  font-size: 0.88rem;
+  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+
+.order-review-verify:focus {
+  outline: none;
+  border-color: var(--primary-green);
+  box-shadow: 0 0 0 3px rgba(75, 83, 32, 0.14);
+}
+
+html.lt-dark-mode .order-review-verify,
 html.lt-dark-mode .order-review-comment {
   background: #121510;
   color: #ECE9DF;
   border-color: rgba(169, 186, 110, 0.24);
 }
 
+html.lt-dark-mode .order-review-verify:focus,
 html.lt-dark-mode .order-review-comment:focus {
   background: #161A13;
   border-color: #A9BA6E;
@@ -10298,4 +10369,16 @@ html.lt-dark-mode .admin-review-pill {
   background: #1B2017;
   border-color: rgba(169, 186, 110, 0.22);
   color: #ECE9DF;
+}
+
+@media (max-width: 860px) {
+  .admin-review-comment-cell {
+    max-width: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .admin-review-summary {
+    padding: 12px;
+  }
 }

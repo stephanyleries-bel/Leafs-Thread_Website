@@ -23,7 +23,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
 require_once dirname(__DIR__) . '/config/db.php';
 require_once dirname(__DIR__) . '/config/assistant_knowledge.php';
 
-// Basic per-session rate limiting (25 messages per 5 minutes)
+// Per-session + IP-backed rate limiting (25 messages per 5 minutes)
+// Using DB-backed IP throttling prevents cookie-less bots from draining GEMINI_API_KEY quota.
 start_secure_session();
 $now        = time();
 $windowSecs = 300;
@@ -41,8 +42,37 @@ if (count($timestamps) >= $maxReqs) {
     exit;
 }
 
+// Connect to DB early (non-fatal if offline) for IP rate limiting & live catalog
+$pdo = null;
+try {
+    $pdo = get_db(false);
+} catch (Throwable $e) {
+    $pdo = null;
+}
+
+if ($pdo instanceof PDO) {
+    $ipRl = check_rate_limit($pdo, 'assistant_ip', $maxReqs, $windowSecs);
+    if (!$ipRl['allowed']) {
+        header('Retry-After: ' . $ipRl['retry_after']);
+        http_response_code(429);
+        echo json_encode([
+            'success' => false,
+            'message' => 'Too many chat requests from your connection. Please wait a moment and try again.',
+        ]);
+        exit;
+    }
+}
+
 // Parse JSON body
 $rawBody = file_get_contents('php://input');
+if (is_string($rawBody) && strlen($rawBody) > 32768) {
+    http_response_code(413);
+    echo json_encode([
+        'success' => false,
+        'message' => 'Chat request payload is too large.',
+    ]);
+    exit;
+}
 $payload = is_string($rawBody) ? json_decode($rawBody, true) : null;
 if (!is_array($payload)) {
     http_response_code(400);
@@ -89,15 +119,7 @@ if ($model === '' || !preg_match('/^[a-zA-Z0-9._-]+$/', $model)) {
     $model = 'gemini-2.5-flash';
 }
 
-// Build live knowledge base (gracefully falls back if DB is offline)
-// Skip heavy DDL/migration checks here to keep chat responses fast on shared hosts
-$pdo = null;
-try {
-    $pdo = get_db(false);
-} catch (Throwable $e) {
-    $pdo = null;
-}
-
+// Build live knowledge base (uses the DB connection opened above, gracefully falls back if offline)
 $systemInstruction = lt_build_chatbot_system_instruction($pdo);
 
 // Sanitize conversation history (keep last 10 messages)

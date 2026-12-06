@@ -1660,6 +1660,15 @@
 
   /* ---------- Place Order (PHP + MySQL backend) ---------- */
   const ORDER_ENDPOINT = "../api/place_order.php";
+  let pendingIdempotencyKey = "";
+  let pendingIdempotencyFingerprint = "";
+
+  function createIdempotencyKey() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      return "lt-" + window.crypto.randomUUID();
+    }
+    return "lt-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12) + "-" + Math.random().toString(36).slice(2, 10);
+  }
 
   // Maps server-side field names to the form input IDs
   const SERVER_FIELD_MAP = {
@@ -1722,6 +1731,23 @@
       voucher_code: appliedItemVoucher ? appliedItemVoucher.code : "",
       shipping_voucher_code: appliedShippingVoucher ? appliedShippingVoucher.code : "",
     };
+
+    const fingerprint = JSON.stringify({
+      email: payload.customer_email,
+      mobile: payload.mobile_number,
+      address: payload.delivery_address,
+      items: payload.items_json,
+      total: payload.total_amount,
+      payment: payload.payment_method,
+      ref: payload.gcash_reference,
+      v1: payload.voucher_code,
+      v2: payload.shipping_voucher_code,
+    });
+    if (!pendingIdempotencyKey || pendingIdempotencyFingerprint !== fingerprint) {
+      pendingIdempotencyKey = createIdempotencyKey();
+      pendingIdempotencyFingerprint = fingerprint;
+    }
+    payload.idempotency_key = pendingIdempotencyKey;
 
     setPlacingState(true);
 
@@ -1809,7 +1835,9 @@
       }
       showConfirmation(order);
 
-      // Clear cart, vouchers, reset form & refresh live stock/vouchers after the order is saved
+      // Clear cart, vouchers, idempotency key, reset form & refresh live stock/vouchers after the order is saved
+      pendingIdempotencyKey = "";
+      pendingIdempotencyFingerprint = "";
       cart = [];
       appliedItemVoucher = null;
       appliedShippingVoucher = null;
@@ -2882,6 +2910,11 @@
 
       let selectedRating = 0;
 
+      const prefillVerify =
+        lastConfirmedOrder && lastConfirmedOrder.trackingCode === cleanTid && lastConfirmedOrder.email
+          ? lastConfirmedOrder.email
+          : "";
+
       card.innerHTML =
         '<div class="order-review-top">' +
         '<strong class="order-review-product">' + escapeHTML(item.name) + "</strong>" +
@@ -2895,6 +2928,7 @@
         '<span class="star-picker-hint" data-star-hint>Tap to rate</span>' +
         "</div>" +
         "</div>" +
+        '<input type="text" class="order-review-verify" maxlength="190" value="' + escapeHTML(prefillVerify) + '" placeholder="Verify with your order email or last 4 digits of mobile *" aria-label="Verify order ownership with email or last 4 digits of mobile" autocomplete="off">' +
         '<textarea class="order-review-comment" rows="2" maxlength="1000" placeholder="Share your thoughts on fit, fabric, or quality (optional)…"></textarea>' +
         '<div class="order-review-footer">' +
         '<small class="order-review-error" role="alert"></small>' +
@@ -2903,6 +2937,7 @@
 
       const starBtns = $$(".star-pick-btn", card);
       const hintEl = $("[data-star-hint]", card);
+      const verifyEl = $(".order-review-verify", card);
       const commentEl = $(".order-review-comment", card);
       const errorEl = $(".order-review-error", card);
       const submitBtn = $(".order-review-submit", card);
@@ -2936,6 +2971,12 @@
           if (errorEl) errorEl.textContent = "Please choose a star rating (1–5) first.";
           return;
         }
+        const contactVerify = verifyEl ? verifyEl.value.trim() : "";
+        if (!contactVerify) {
+          if (errorEl) errorEl.textContent = "Please enter your order email or last 4 digits of your mobile number.";
+          if (verifyEl) verifyEl.focus();
+          return;
+        }
         submitBtn.disabled = true;
         submitBtn.textContent = "Submitting…";
         try {
@@ -2947,6 +2988,7 @@
               product_sku: item.sku,
               rating: selectedRating,
               comment: commentEl ? commentEl.value.trim() : "",
+              contact_verify: contactVerify,
             }),
           });
           const data = await res.json().catch(() => ({}));

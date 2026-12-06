@@ -6,10 +6,10 @@
  * GET  ?page=1&per_page=10
  *   Returns paginated customer orders, pagination metadata, and live KPI stats.
  *
- * POST action=update_order_status | delete_order
- *   Updates order status (with stock/voucher restore & Brevo email) or deletes
- *   a completed (delivered) or cancelled/rejected (rejected) order, then returns
- *   the refreshed page of orders and updated KPI stats.
+ * POST action=update_order_status | archive_order | restore_order | delete_order
+ *   Updates order status (with state-machine validation, stock/voucher restore & Brevo email),
+ *   archives/restores orders, or permanently deletes an archived rejected order (Main Manager only),
+ *   then returns the refreshed page of orders and updated KPI stats.
  */
 
 declare(strict_types=1);
@@ -47,6 +47,7 @@ $csrfToken = (string)($_SESSION['csrf_token'] ?? '');
 try {
     $pdo = get_db(false);
     ensure_portal_tables($pdo);
+    expire_stale_pending_orders($pdo);
 
     // Verify current manager is still approved
     $meStmt = $pdo->prepare('SELECT id, full_name, email, role, status FROM admins WHERE id = :id LIMIT 1');
@@ -63,9 +64,10 @@ try {
         ]);
     }
 
-    $adminName  = (string)$currentAdmin['full_name'];
-    $adminEmail = (string)$currentAdmin['email'];
-    $adminRole  = (string)$currentAdmin['role'];
+    $adminName     = (string)$currentAdmin['full_name'];
+    $adminEmail    = (string)$currentAdmin['email'];
+    $adminRole     = (string)$currentAdmin['role'];
+    $isMainManager = ($adminRole === 'Main Manager');
 
     $recordAudit = static function (
         string $category,
@@ -149,6 +151,24 @@ try {
                 orders_api_respond(409, [
                     'success' => false,
                     'message' => 'Order #' . $ordRow['tracking_id'] . ' is already ' . $prevStatus . ' and cannot be modified.',
+                ]);
+            }
+
+            $validTransitions = [
+                'pending_verification' => ['confirmed', 'rejected'],
+                'confirmed'            => ['shipped', 'rejected'],
+                'shipped'              => ['delivered', 'rejected'],
+            ];
+            if (!isset($validTransitions[$prevStatus]) || !in_array($newStatus, $validTransitions[$prevStatus], true)) {
+                $pdo->rollBack();
+                orders_api_respond(409, [
+                    'success' => false,
+                    'message' => sprintf(
+                        'Cannot change order #%s directly from "%s" to "%s".',
+                        $ordRow['tracking_id'],
+                        $prevStatus,
+                        $newStatus
+                    ),
                 ]);
             }
 
@@ -361,6 +381,13 @@ try {
                 )
             );
         } elseif ($action === 'delete_order') {
+            if (!$isMainManager) {
+                orders_api_respond(403, [
+                    'success' => false,
+                    'message' => 'Only the Main Manager can permanently delete archived rejected orders.',
+                ]);
+            }
+
             $orderId = (int)($_POST['order_id'] ?? 0);
             if ($orderId <= 0) {
                 orders_api_respond(422, [
@@ -392,11 +419,11 @@ try {
                 $ordStatus = (($ordRow['payment_method'] ?? '') === 'COD') ? 'confirmed' : 'pending_verification';
             }
 
-            if (!in_array($ordStatus, ['rejected', 'delivered'], true)) {
+            if ($ordStatus !== 'rejected') {
                 $pdo->rollBack();
                 orders_api_respond(409, [
                     'success' => false,
-                    'message' => 'Only cancelled, rejected, or delivered orders can be deleted.',
+                    'message' => 'Delivered and active orders cannot be permanently deleted so revenue and tracking records remain intact. Keep delivered orders archived instead.',
                 ]);
             }
 

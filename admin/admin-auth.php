@@ -29,12 +29,15 @@ $csrfToken = $_SESSION['csrf_token'];
 
 $rawMode = (string)($_GET['mode'] ?? $_POST['action'] ?? 'login');
 $modeMap = [
-    'login'         => 'login',
-    'signup'        => 'signup',
-    'forgot'        => 'forgot',
-    'request_reset' => 'forgot',
-    'reset'         => 'reset',
-    'confirm_reset' => 'reset',
+    'login'             => 'login',
+    'signup'            => 'signup',
+    'verify_signup'     => 'verify_signup',
+    'confirm_signup'    => 'verify_signup',
+    'resend_signup_otp' => 'verify_signup',
+    'forgot'            => 'forgot',
+    'request_reset'     => 'forgot',
+    'reset'             => 'reset',
+    'confirm_reset'     => 'reset',
 ];
 $mode    = $modeMap[$rawMode] ?? 'login';
 $error   = '';
@@ -49,6 +52,20 @@ if (isset($_GET['logged_out'])) {
 }
 $oldName  = '';
 $oldEmail = strtolower(trim((string)($_GET['email'] ?? '')));
+
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    if ($mode === 'signup') {
+        unset($_SESSION['signup_otp_email'], $_SESSION['signup_otp_sent_at']);
+    } elseif ($mode === 'verify_signup') {
+        if ($oldEmail === '' && !empty($_SESSION['signup_otp_email'])) {
+            $oldEmail = strtolower(trim((string)$_SESSION['signup_otp_email']));
+        }
+        if ($oldEmail === '') {
+            header('Location: admin-auth.php?mode=signup');
+            exit;
+        }
+    }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = (string)($_POST['action'] ?? 'login');
@@ -204,9 +221,182 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $mode   = 'login';
                     }
                 }
+            } elseif ($mode === 'verify_signup') {
+                if (!empty($_SESSION['signup_otp_email'])) {
+                    $oldEmail = strtolower(trim((string)$_SESSION['signup_otp_email']));
+                }
+                if ($action === 'resend_signup_otp') {
+                    $rlResendIp    = check_rate_limit($pdo, 'admin_signup_resend_ip', 5, 900);
+                    $rlResendEmail = $oldEmail !== '' ? check_rate_limit($pdo, 'admin_signup_resend_email', 3, 900, $oldEmail) : ['allowed' => true, 'retry_after' => 0];
+
+                    $sessionSentAt   = (int)($_SESSION['signup_otp_sent_at'] ?? 0);
+                    $sessionWaitSecs = ($sessionSentAt > 0) ? max(0, 60 - (time() - $sessionSentAt)) : 0;
+
+                    if (!$rlResendIp['allowed'] || !$rlResendEmail['allowed']) {
+                        $waitMins = max(1, (int)ceil(max($rlResendIp['retry_after'], $rlResendEmail['retry_after']) / 60));
+                        $error = 'Too many resend requests. Please wait about ' . $waitMins . ' minute' . ($waitMins === 1 ? '' : 's') . ' before trying again.';
+                    } elseif ($sessionWaitSecs > 0) {
+                        $error = 'Please wait ' . $sessionWaitSecs . ' second' . ($sessionWaitSecs === 1 ? '' : 's') . ' before requesting another verification code.';
+                    } elseif (!filter_var($oldEmail, FILTER_VALIDATE_EMAIL)) {
+                        $error = 'Your verification session expired. Please fill out the sign-up form again.';
+                        $mode  = 'signup';
+                    } elseif (!lt_mailer_is_configured()) {
+                        $error = 'Email verification is not configured yet. Please add BREVO_API_KEY and BREVO_SENDER_EMAIL in .env.';
+                    } else {
+                        $chkAdmin = $pdo->prepare('SELECT id FROM admins WHERE email = :email LIMIT 1');
+                        $chkAdmin->execute([':email' => $oldEmail]);
+                        if ($chkAdmin->fetch()) {
+                            unset($_SESSION['signup_otp_email'], $_SESSION['signup_otp_sent_at']);
+                            $error = 'An application or account with that email already exists. Please log in instead.';
+                            $mode  = 'login';
+                        } else {
+                            $prevStmt = $pdo->prepare(
+                                'SELECT full_name, password_hash, TIMESTAMPDIFF(SECOND, created_at, NOW()) AS secs_ago
+                                 FROM admin_signup_verifications
+                                 WHERE email = :email
+                                 ORDER BY id DESC
+                                 LIMIT 1'
+                            );
+                            $prevStmt->execute([':email' => $oldEmail]);
+                            $prevApp = $prevStmt->fetch();
+
+                            if (!$prevApp) {
+                                unset($_SESSION['signup_otp_email'], $_SESSION['signup_otp_sent_at']);
+                                $error = 'No pending verification found for that email. Please fill out the sign-up form first.';
+                                $mode  = 'signup';
+                            } elseif (isset($prevApp['secs_ago']) && (int)$prevApp['secs_ago'] >= 0 && (int)$prevApp['secs_ago'] < 60) {
+                                $dbWaitSecs = 60 - (int)$prevApp['secs_ago'];
+                                $_SESSION['signup_otp_sent_at'] = time() - (int)$prevApp['secs_ago'];
+                                $error = 'Please wait ' . $dbWaitSecs . ' second' . ($dbWaitSecs === 1 ? '' : 's') . ' before requesting another verification code.';
+                            } else {
+                                $pdo->prepare('UPDATE admin_signup_verifications SET used_at = NOW() WHERE email = :email AND used_at IS NULL')
+                                    ->execute([':email' => $oldEmail]);
+
+                                $otpCode = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+                                $otpHash = password_hash($otpCode, PASSWORD_DEFAULT);
+
+                                $insVer = $pdo->prepare(
+                                    'INSERT INTO admin_signup_verifications (full_name, email, password_hash, otp_hash, expires_at)
+                                     VALUES (:full_name, :email, :password_hash, :otp_hash, DATE_ADD(NOW(), INTERVAL 15 MINUTE))'
+                                );
+                                $insVer->execute([
+                                    ':full_name'     => (string)$prevApp['full_name'],
+                                    ':email'         => $oldEmail,
+                                    ':password_hash' => (string)$prevApp['password_hash'],
+                                    ':otp_hash'      => $otpHash,
+                                ]);
+                                $newVerId = (int)$pdo->lastInsertId();
+
+                                $mailRes = lt_send_manager_signup_otp_email(
+                                    $oldEmail,
+                                    (string)$prevApp['full_name'],
+                                    $otpCode,
+                                    15
+                                );
+
+                                if (empty($mailRes['ok'])) {
+                                    $pdo->prepare('UPDATE admin_signup_verifications SET used_at = NOW() WHERE id = :id')
+                                        ->execute([':id' => $newVerId]);
+                                    $error = 'We could not send a new verification code right now. Please try again in a moment.';
+                                } else {
+                                    $_SESSION['signup_otp_email']   = $oldEmail;
+                                    $_SESSION['signup_otp_sent_at'] = time();
+                                    $notice = 'A new 6-digit verification code has been sent to ' . $oldEmail . '. Check your inbox (and spam folder) — the code expires in 15 minutes.';
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    $rlVerIp    = check_rate_limit($pdo, 'admin_signup_verify_ip', 10, 900);
+                    $rlVerEmail = $oldEmail !== '' ? check_rate_limit($pdo, 'admin_signup_verify_email', 8, 900, $oldEmail) : ['allowed' => true, 'retry_after' => 0];
+
+                    if (!$rlVerIp['allowed'] || !$rlVerEmail['allowed']) {
+                        $waitMins = max(1, (int)ceil(max($rlVerIp['retry_after'], $rlVerEmail['retry_after']) / 60));
+                        $error = 'Too many verification attempts. Please wait about ' . $waitMins . ' minute' . ($waitMins === 1 ? '' : 's') . ' before trying again.';
+                    } elseif (!filter_var($oldEmail, FILTER_VALIDATE_EMAIL)) {
+                        $error = 'Please enter the email address you used to apply.';
+                    } elseif (strlen($otpInput) !== 6) {
+                        $error = 'Please enter the 6-digit verification code sent to your email.';
+                    } else {
+                        $selVer = $pdo->prepare(
+                            'SELECT id, full_name, email, password_hash, otp_hash, attempts
+                             FROM admin_signup_verifications
+                             WHERE email = :email AND used_at IS NULL AND expires_at > NOW()
+                             ORDER BY id DESC
+                             LIMIT 1'
+                        );
+                        $selVer->execute([':email' => $oldEmail]);
+                        $verRow = $selVer->fetch();
+
+                        if (!$verRow || (int)$verRow['attempts'] >= 5) {
+                            $error = 'That verification code is invalid or has expired. Please request a new code or apply again.';
+                        } elseif (!password_verify($otpInput, (string)$verRow['otp_hash'])) {
+                            $newAttempts = (int)$verRow['attempts'] + 1;
+                            if ($newAttempts >= 5) {
+                                $pdo->prepare('UPDATE admin_signup_verifications SET attempts = :a, used_at = NOW() WHERE id = :id')
+                                    ->execute([':a' => $newAttempts, ':id' => (int)$verRow['id']]);
+                                $error = 'Too many incorrect code attempts. Please request a new verification code.';
+                            } else {
+                                $pdo->prepare('UPDATE admin_signup_verifications SET attempts = :a WHERE id = :id')
+                                    ->execute([':a' => $newAttempts, ':id' => (int)$verRow['id']]);
+                                $error = 'Incorrect verification code. Please check the 6-digit code from your email.';
+                            }
+                        } else {
+                            $pdo->beginTransaction();
+                            $chkDup = $pdo->prepare('SELECT id, status FROM admins WHERE email = :email LIMIT 1 FOR UPDATE');
+                            $chkDup->execute([':email' => $oldEmail]);
+                            $existingAdm = $chkDup->fetch();
+
+                            if ($existingAdm) {
+                                $pdo->prepare('UPDATE admin_signup_verifications SET used_at = NOW() WHERE email = :email AND used_at IS NULL')
+                                    ->execute([':email' => $oldEmail]);
+                                $pdo->commit();
+                                $error = (($existingAdm['status'] ?? '') === 'pending')
+                                    ? 'An application with that email is already pending approval from the Main Manager.'
+                                    : 'A manager account with that email already exists. Please log in instead.';
+                                $mode = 'login';
+                            } else {
+                                $ins = $pdo->prepare(
+                                    'INSERT INTO admins (full_name, email, password_hash, role, status)
+                                     VALUES (:full_name, :email, :password_hash, "Manager", "pending")'
+                                );
+                                $ins->execute([
+                                    ':full_name'     => mb_substr((string)$verRow['full_name'], 0, 150),
+                                    ':email'         => mb_substr($oldEmail, 0, 190),
+                                    ':password_hash' => (string)$verRow['password_hash'],
+                                ]);
+                                $newAdminId = (int)$pdo->lastInsertId();
+
+                                $pdo->prepare('UPDATE admin_signup_verifications SET used_at = NOW() WHERE email = :email AND used_at IS NULL')
+                                    ->execute([':email' => $oldEmail]);
+                                $pdo->commit();
+
+                                $appName = (string)$verRow['full_name'];
+                                log_audit_event($pdo, [
+                                    'actor_id'    => $newAdminId,
+                                    'actor_name'  => $appName,
+                                    'actor_email' => $oldEmail,
+                                    'actor_role'  => 'Applicant',
+                                    'category'    => 'managers',
+                                    'action'      => 'Manager Application Submitted',
+                                    'target_type' => 'manager',
+                                    'target_id'   => $oldEmail,
+                                    'details'     => $appName . ' (' . $oldEmail . ') verified their email via 6-digit OTP and submitted a manager application (pending Main Manager approval).',
+                                ]);
+
+                                unset($_SESSION['signup_otp_email'], $_SESSION['signup_otp_sent_at']);
+                                $notice   = 'Email verified and application submitted! Your manager account is now pending approval from the Main Manager. You can log in once approved.';
+                                $oldName  = '';
+                                $oldEmail = '';
+                                $mode     = 'login';
+                            }
+                        }
+                    }
+                }
             } elseif ($mode === 'signup') {
-                $rlSignup = check_rate_limit($pdo, 'admin_signup', 5, 3600);
-                if (!$rlSignup['allowed']) {
+                $rlSignup      = check_rate_limit($pdo, 'admin_signup', 5, 3600);
+                $rlSignupEmail = $oldEmail !== '' ? check_rate_limit($pdo, 'admin_signup_email', 4, 900, $oldEmail) : ['allowed' => true, 'retry_after' => 0];
+                if (!$rlSignup['allowed'] || !$rlSignupEmail['allowed']) {
                     $error = 'Too many sign-up attempts from your connection. Please try again later.';
                 } elseif (mb_strlen($oldName) < 2) {
                     $error = 'Please enter your full name (at least 2 characters).';
@@ -216,6 +406,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $error = $pwError;
                 } elseif ($password !== $confirm) {
                     $error = 'Passwords do not match.';
+                } elseif (!lt_mailer_is_configured()) {
+                    $error = 'Email verification is not configured yet. Please add BREVO_API_KEY and BREVO_SENDER_EMAIL in .env.';
                 } else {
                     $check = $pdo->prepare('SELECT id, status FROM admins WHERE email = :email LIMIT 1');
                     $check->execute([':email' => $oldEmail]);
@@ -228,33 +420,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $error = 'A manager account with that email already exists. Please log in instead.';
                         }
                     } else {
-                        $hash = password_hash($password, PASSWORD_DEFAULT);
-                        $ins  = $pdo->prepare(
-                            'INSERT INTO admins (full_name, email, password_hash, role, status)
-                             VALUES (:full_name, :email, :password_hash, "Manager", "pending")'
+                        // Invalidate any previous unused verification codes for this email
+                        $pdo->prepare('UPDATE admin_signup_verifications SET used_at = NOW() WHERE email = :email AND used_at IS NULL')
+                            ->execute([':email' => $oldEmail]);
+
+                        $hash    = password_hash($password, PASSWORD_DEFAULT);
+                        $otpCode = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+                        $otpHash = password_hash($otpCode, PASSWORD_DEFAULT);
+
+                        $insVer = $pdo->prepare(
+                            'INSERT INTO admin_signup_verifications (full_name, email, password_hash, otp_hash, expires_at)
+                             VALUES (:full_name, :email, :password_hash, :otp_hash, DATE_ADD(NOW(), INTERVAL 15 MINUTE))'
                         );
-                        $ins->execute([
+                        $insVer->execute([
                             ':full_name'     => mb_substr($oldName, 0, 150),
                             ':email'         => mb_substr($oldEmail, 0, 190),
                             ':password_hash' => $hash,
+                            ':otp_hash'      => $otpHash,
                         ]);
+                        $verId = (int)$pdo->lastInsertId();
 
-                        log_audit_event($pdo, [
-                            'actor_id'    => (int)$pdo->lastInsertId(),
-                            'actor_name'  => $oldName,
-                            'actor_email' => $oldEmail,
-                            'actor_role'  => 'Applicant',
-                            'category'    => 'managers',
-                            'action'      => 'Manager Application Submitted',
-                            'target_type' => 'manager',
-                            'target_id'   => $oldEmail,
-                            'details'     => $oldName . ' (' . $oldEmail . ') submitted a new manager sign-up application (pending Main Manager approval).',
-                        ]);
+                        $mailRes = lt_send_manager_signup_otp_email($oldEmail, $oldName, $otpCode, 15);
+                        if (empty($mailRes['ok'])) {
+                            $pdo->prepare('UPDATE admin_signup_verifications SET used_at = NOW() WHERE id = :id')
+                                ->execute([':id' => $verId]);
+                            $error = 'We could not send the verification email to ' . $oldEmail . '. Please double-check your email address and try again.';
+                        } else {
+                            log_audit_event($pdo, [
+                                'actor_id'    => null,
+                                'actor_name'  => $oldName,
+                                'actor_email' => $oldEmail,
+                                'actor_role'  => 'Applicant',
+                                'category'    => 'auth',
+                                'action'      => 'Manager Signup OTP Sent',
+                                'target_type' => 'manager',
+                                'target_id'   => $oldEmail,
+                                'details'     => 'Sent 6-digit email verification OTP before submitting manager application.',
+                            ]);
 
-                        $notice   = 'Application submitted! Your manager account is pending approval from the Main Manager. You can log in once approved.';
-                        $oldName  = '';
-                        $oldEmail = '';
-                        $mode     = 'login';
+                            $_SESSION['signup_otp_email']   = $oldEmail;
+                            $_SESSION['signup_otp_sent_at'] = time();
+                            $notice = 'We sent a 6-digit verification code to ' . $oldEmail . '. Enter the code below within 15 minutes to submit your manager application.';
+                            $mode   = 'verify_signup';
+                        }
                     }
                 }
             } else {
@@ -434,10 +642,13 @@ function h(string $value): string
           <p class="auth-lead">Log in with an approved manager account, or apply for manager access (subject to Main Manager approval).</p>
         </div>
 
-        <?php $isLoginFlow = in_array($mode, ['login', 'forgot', 'reset'], true); ?>
+        <?php
+          $isLoginFlow  = in_array($mode, ['login', 'forgot', 'reset'], true);
+          $isSignupFlow = in_array($mode, ['signup', 'verify_signup'], true);
+        ?>
         <div class="auth-tabs" role="tablist" aria-label="Manager authentication">
           <a href="admin-auth.php?mode=login" class="auth-tab<?= $isLoginFlow ? ' active' : '' ?>" role="tab" aria-selected="<?= $isLoginFlow ? 'true' : 'false' ?>">Log In</a>
-          <a href="admin-auth.php?mode=signup" class="auth-tab<?= $mode === 'signup' ? ' active' : '' ?>" role="tab" aria-selected="<?= $mode === 'signup' ? 'true' : 'false' ?>">Apply / Sign Up</a>
+          <a href="admin-auth.php?mode=signup" class="auth-tab<?= $isSignupFlow ? ' active' : '' ?>" role="tab" aria-selected="<?= $isSignupFlow ? 'true' : 'false' ?>">Apply / Sign Up</a>
         </div>
 
         <?php if ($notice !== ''): ?>
@@ -588,6 +799,43 @@ function h(string $value): string
               <a href="admin-auth.php?mode=login">Back to Log In</a>
             </p>
           </form>
+        <?php elseif ($mode === 'verify_signup'): ?>
+          <?php
+            $lastSentAt         = (int)($_SESSION['signup_otp_sent_at'] ?? 0);
+            $resendCooldownSecs = ($lastSentAt > 0) ? max(0, 60 - (time() - $lastSentAt)) : 0;
+          ?>
+          <form method="POST" action="admin-auth.php?mode=verify_signup" class="auth-form" novalidate>
+            <input type="hidden" name="action" value="confirm_signup">
+            <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+
+            <p class="auth-helper-text">Enter the 6-digit verification code sent to your email address. Once verified, your manager application will be submitted to the Main Manager for approval.</p>
+
+            <div class="form-group">
+              <label for="verifySignupEmail">Email Address</label>
+              <input type="email" id="verifySignupEmail" name="email" value="<?= h($oldEmail) ?>" readonly aria-readonly="true" tabindex="-1" style="opacity:0.78;cursor:not-allowed;">
+            </div>
+
+            <div class="form-group">
+              <label for="verifySignupOtp">6-Digit Verification Code (OTP) <span class="req">*</span></label>
+              <input type="text" id="verifySignupOtp" name="otp_code" class="otp-input" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block">Verify Email &amp; Submit Application</button>
+          </form>
+
+          <form method="POST" action="admin-auth.php?mode=verify_signup" style="margin-top:0.75rem;">
+            <input type="hidden" name="action" value="resend_signup_otp">
+            <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+            <input type="hidden" name="email" value="<?= h($oldEmail) ?>">
+            <button type="submit" id="resendSignupOtpBtn" class="btn btn-outline btn-block" data-resend-cooldown="<?= (int)$resendCooldownSecs ?>"<?= $resendCooldownSecs > 0 ? ' disabled' : '' ?>>
+              <?= $resendCooldownSecs > 0 ? ('Resend Verification Code (' . (int)$resendCooldownSecs . 's)') : 'Resend Verification Code' ?>
+            </button>
+          </form>
+
+          <p class="auth-switch" style="margin-top:0.9rem;">
+            Wrong email address? <a href="admin-auth.php?mode=signup">Start over</a><br>
+            Already approved? <a href="admin-auth.php?mode=login">Log in here</a>
+          </p>
         <?php else: ?>
           <form method="POST" action="admin-auth.php?mode=signup" class="auth-form" novalidate>
             <input type="hidden" name="action" value="signup">
@@ -657,7 +905,7 @@ function h(string $value): string
               <p class="password-match-hint" id="pwMatchHint" aria-live="polite" hidden></p>
             </div>
 
-            <button type="submit" class="btn btn-primary btn-block">Submit Manager Application</button>
+            <button type="submit" class="btn btn-primary btn-block">Send Verification Code</button>
 
             <p class="auth-switch">
               Already approved? <a href="admin-auth.php?mode=login">Log in here</a>
@@ -804,6 +1052,25 @@ function h(string $value): string
               confirmInput.focus();
             }
           });
+        }
+      }
+
+      var resendBtn = document.getElementById('resendSignupOtpBtn');
+      if (resendBtn) {
+        var remaining = parseInt(resendBtn.getAttribute('data-resend-cooldown') || '0', 10);
+        if (remaining > 0) {
+          resendBtn.disabled = true;
+          var tick = function () {
+            if (remaining <= 0) {
+              resendBtn.disabled = false;
+              resendBtn.textContent = 'Resend Verification Code';
+              return;
+            }
+            resendBtn.textContent = 'Resend Verification Code (' + remaining + 's)';
+            remaining--;
+            setTimeout(tick, 1000);
+          };
+          tick();
         }
       }
     })();

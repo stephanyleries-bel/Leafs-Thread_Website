@@ -147,7 +147,7 @@ function get_db(bool $jsonErrors = true): PDO
  * on every subsequent request via a single fast primary-key lookup in store_settings.
  */
 if (!defined('LT_SCHEMA_VERSION')) {
-    define('LT_SCHEMA_VERSION', '2026-12-03-reviews-v1');
+    define('LT_SCHEMA_VERSION', '2026-12-06-signup-otp-v1');
 }
 
 /**
@@ -229,6 +229,12 @@ function ensure_portal_tables(PDO $pdo): void
         }
         if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'archived_at'")->fetch()) {
             $pdo->exec('ALTER TABLE orders ADD COLUMN archived_at DATETIME NULL DEFAULT NULL AFTER created_at, ADD KEY idx_orders_archived (archived_at)');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'idempotency_key'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN idempotency_key VARCHAR(64) NULL DEFAULT NULL AFTER archived_at, ADD UNIQUE KEY uq_orders_idempotency (idempotency_key)');
+        }
+        if (!$pdo->query("SHOW INDEX FROM orders WHERE Key_name = 'idx_orders_gcash_ref'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD KEY idx_orders_gcash_ref (gcash_reference)');
         }
     }
 
@@ -333,6 +339,24 @@ function ensure_portal_tables(PDO $pdo): void
             PRIMARY KEY (id),
             KEY idx_reset_email (email),
             KEY idx_reset_expires (expires_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+
+    // Manager Sign-Up Email Verification OTP table (holds unverified applications until OTP is confirmed)
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS admin_signup_verifications (
+            id            INT UNSIGNED     NOT NULL AUTO_INCREMENT,
+            full_name     VARCHAR(150)     NOT NULL,
+            email         VARCHAR(190)     NOT NULL,
+            password_hash VARCHAR(255)     NOT NULL,
+            otp_hash      VARCHAR(255)     NOT NULL,
+            attempts      TINYINT UNSIGNED NOT NULL DEFAULT 0,
+            expires_at    DATETIME         NOT NULL,
+            used_at       DATETIME         NULL,
+            created_at    TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            KEY idx_signup_ver_email (email),
+            KEY idx_signup_ver_expires (expires_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
     );
 
@@ -779,19 +803,24 @@ function evaluate_voucher(
 
     $perCustomerOnce = (int)($voucher['per_customer_once'] ?? 0) === 1;
     if ($perCustomerOnce) {
-        $cleanEmail  = strtolower(trim($customerEmail));
-        $cleanMobile = preg_replace('/[\s-]/', '', trim($customerMobile)) ?? '';
+        $cleanEmail     = strtolower(trim($customerEmail));
+        $mobileVariants = phone_lookup_variants($customerMobile);
 
-        if ($cleanEmail !== '' || $cleanMobile !== '') {
+        if ($cleanEmail !== '' || !empty($mobileVariants)) {
             $conds  = [];
             $params = [':code1' => $code, ':code2' => $code];
             if ($cleanEmail !== '') {
                 $conds[] = 'LOWER(customer_email) = :email';
                 $params[':email'] = $cleanEmail;
             }
-            if ($cleanMobile !== '') {
-                $conds[] = 'mobile_number = :mobile';
-                $params[':mobile'] = $cleanMobile;
+            if (!empty($mobileVariants)) {
+                $mPlaceholders = [];
+                foreach ($mobileVariants as $idx => $mv) {
+                    $ph = ':mob' . $idx;
+                    $mPlaceholders[] = $ph;
+                    $params[$ph] = $mv;
+                }
+                $conds[] = 'mobile_number IN (' . implode(', ', $mPlaceholders) . ')';
             }
             $chk = $pdo->prepare(
                 'SELECT id FROM orders
@@ -1089,5 +1118,199 @@ function log_audit_event(PDO $pdo, array $event): void
         ]);
     } catch (Throwable $e) {
         lt_log_exception($e, 'Audit log write failed', ['category' => $event['category'] ?? 'system', 'action' => $event['action'] ?? '']);
+    }
+}
+
+/**
+ * Normalizes a phone number so PH numbers (09..., 639..., +639...) map to a
+ * single canonical format (+639XXXXXXXXX), preventing duplicate voucher abuse.
+ */
+function normalize_phone_number(string $raw, bool $isPhilippines = false): string
+{
+    $digits = preg_replace('/[\s\-()]/', '', trim($raw)) ?? '';
+    if ($digits === '') {
+        return '';
+    }
+    if (preg_match('/^09(\d{9})$/', $digits, $m)) {
+        return '+639' . $m[1];
+    }
+    if (preg_match('/^639(\d{9})$/', $digits, $m)) {
+        return '+639' . $m[1];
+    }
+    if (preg_match('/^\+639(\d{9})$/', $digits)) {
+        return $digits;
+    }
+    if ($isPhilippines && preg_match('/^9(\d{9})$/', $digits, $m)) {
+        return '+639' . $m[1];
+    }
+    return $digits;
+}
+
+/**
+ * Returns equivalent phone string variants for DB lookups (catches both legacy 09... and +639... rows).
+ *
+ * @return array<int, string>
+ */
+function phone_lookup_variants(string $raw): array
+{
+    $cleaned = preg_replace('/[\s\-()]/', '', trim($raw)) ?? '';
+    if ($cleaned === '') {
+        return [];
+    }
+    $canonical = normalize_phone_number($cleaned, false);
+    $variants  = [$canonical];
+    if ($cleaned !== $canonical) {
+        $variants[] = $cleaned;
+    }
+    if (preg_match('/^\+639(\d{9})$/', $canonical, $m)) {
+        $variants[] = '09' . $m[1];
+        $variants[] = '639' . $m[1];
+    }
+    return array_values(array_unique($variants));
+}
+
+/**
+ * Lazily auto-cancels unpaid `pending_verification` orders older than $expiryHours
+ * (default 24h, configurable via PENDING_ORDER_EXPIRY_HOURS in .env) and restores
+ * their per-size stock and voucher usage slots so inventory cannot be hoarded.
+ * Throttled via store_settings to run at most once every 15 minutes.
+ */
+function expire_stale_pending_orders(PDO $pdo, ?int $expiryHours = null): int
+{
+    static $ranThisRequest = false;
+    if ($ranThisRequest) {
+        return 0;
+    }
+    $ranThisRequest = true;
+
+    $hours = $expiryHours !== null
+        ? $expiryHours
+        : (int)env('PENDING_ORDER_EXPIRY_HOURS', '24');
+    if ($hours <= 0) {
+        return 0;
+    }
+
+    try {
+        ensure_portal_tables($pdo);
+
+        $now     = time();
+        $lastRun = (int)$pdo->query(
+            "SELECT setting_value FROM store_settings WHERE setting_key = 'last_pending_expiry_run' LIMIT 1"
+        )->fetchColumn();
+
+        if ($lastRun > 0 && ($now - $lastRun) < 900) {
+            return 0;
+        }
+
+        $pdo->prepare(
+            'INSERT INTO store_settings (setting_key, setting_value)
+             VALUES ("last_pending_expiry_run", :ts)
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
+        )->execute([':ts' => (string)$now]);
+
+        $selStale = $pdo->prepare(
+            'SELECT id FROM orders
+             WHERE order_status = "pending_verification"
+               AND created_at < DATE_SUB(NOW(), INTERVAL :hrs HOUR)
+             ORDER BY id ASC
+             LIMIT 25'
+        );
+        $selStale->bindValue(':hrs', $hours, PDO::PARAM_INT);
+        $selStale->execute();
+        $staleIds = $selStale->fetchAll(PDO::FETCH_COLUMN);
+
+        if (empty($staleIds)) {
+            return 0;
+        }
+
+        $lockOrd = $pdo->prepare(
+            'SELECT id, tracking_id, order_status, items_json, voucher_code, shipping_voucher_code
+             FROM orders WHERE id = :id FOR UPDATE'
+        );
+        $lockProd = $pdo->prepare('SELECT id, price, variants_json FROM products WHERE sku = :sku FOR UPDATE');
+        $updProd  = $pdo->prepare('UPDATE products SET variants_json = :variants WHERE id = :id');
+        $restV    = $pdo->prepare('UPDATE vouchers SET used_count = GREATEST(0, used_count - 1) WHERE code = :code');
+        $updOrd   = $pdo->prepare('UPDATE orders SET order_status = "rejected", status_note = :note WHERE id = :id');
+
+        $note      = 'Automatically cancelled — payment was not verified within ' . $hours . ' hours.';
+        $cancelled = 0;
+
+        foreach ($staleIds as $rawId) {
+            $oid = (int)$rawId;
+            try {
+                $pdo->beginTransaction();
+                $lockOrd->execute([':id' => $oid]);
+                $ordRow = $lockOrd->fetch();
+                if (!$ordRow || (string)($ordRow['order_status'] ?? '') !== 'pending_verification') {
+                    $pdo->rollBack();
+                    continue;
+                }
+
+                $decoded      = json_decode((string)($ordRow['items_json'] ?? ''), true);
+                $ordItems     = is_array($decoded['items'] ?? null) ? $decoded['items'] : [];
+                $restoreBySku = [];
+                foreach ($ordItems as $ci) {
+                    $sku = (string)($ci['id'] ?? '');
+                    $sz  = (string)($ci['size'] ?? '');
+                    $qty = (int)($ci['qty'] ?? 0);
+                    if ($sku !== '' && in_array($sz, ['S', 'M', 'L', 'XL'], true) && $qty > 0) {
+                        $restoreBySku[$sku][$sz] = ($restoreBySku[$sku][$sz] ?? 0) + $qty;
+                    }
+                }
+
+                foreach ($restoreBySku as $sku => $szMap) {
+                    $lockProd->execute([':sku' => $sku]);
+                    $pRow = $lockProd->fetch();
+                    if (!$pRow) {
+                        continue;
+                    }
+                    $vars = normalize_product_variants($pRow['variants_json'] ?? null, (float)$pRow['price']);
+                    foreach ($szMap as $sz => $q) {
+                        $vars[$sz]['stock'] = (int)($vars[$sz]['stock'] ?? 0) + $q;
+                    }
+                    $updProd->execute([
+                        ':variants' => json_encode($vars),
+                        ':id'       => (int)$pRow['id'],
+                    ]);
+                }
+
+                foreach (['voucher_code', 'shipping_voucher_code'] as $vCol) {
+                    $usedCode = trim((string)($ordRow[$vCol] ?? ''));
+                    if ($usedCode !== '') {
+                        $restV->execute([':code' => $usedCode]);
+                    }
+                }
+
+                $updOrd->execute([':note' => $note, ':id' => $oid]);
+                $pdo->commit();
+                $cancelled++;
+
+                log_audit_event($pdo, [
+                    'actor_id'    => null,
+                    'actor_name'  => 'System',
+                    'actor_email' => null,
+                    'actor_role'  => 'System',
+                    'category'    => 'orders',
+                    'action'      => 'Auto-Cancelled Unpaid Order',
+                    'target_type' => 'order',
+                    'target_id'   => (string)$ordRow['tracking_id'],
+                    'details'     => sprintf(
+                        'Order #%s was automatically cancelled after %d hours without payment verification; stock and vouchers restored.',
+                        (string)$ordRow['tracking_id'],
+                        $hours
+                    ),
+                ]);
+            } catch (Throwable $inner) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                lt_log_warning('Failed to auto-expire pending order #' . $oid . ': ' . $inner->getMessage());
+            }
+        }
+
+        return $cancelled;
+    } catch (Throwable $e) {
+        lt_log_warning('Pending order auto-expiry skipped: ' . $e->getMessage());
+        return 0;
     }
 }
