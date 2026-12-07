@@ -532,13 +532,14 @@ try {
         $incVouch->execute([':id' => (int)$lockedVoucher['id']]);
     }
 
-    // Group deductions by SKU
+    // Group deductions by SKU and sort keys to prevent InnoDB lock-order deadlocks
     $deductBySku = [];
     foreach ($cleanItems as $ci) {
         $sku = $ci['id'];
         $sz  = $ci['size'];
         $deductBySku[$sku][$sz] = ($deductBySku[$sku][$sz] ?? 0) + (int)$ci['qty'];
     }
+    ksort($deductBySku);
 
     foreach ($deductBySku as $sku => $sizeQtyMap) {
         $lockProd->execute([':sku' => $sku]);
@@ -606,13 +607,38 @@ try {
                     $pdo->rollBack();
                     $cleanupReceipt();
                     $replay = $pdo->prepare(
-                        'SELECT tracking_id, order_status, items_json, total_amount, voucher_code, discount_amount,
+                        'SELECT tracking_id, order_status, payment_method, paymongo_session_id,
+                                items_json, total_amount, voucher_code, discount_amount,
                                 shipping_voucher_code, shipping_discount_amount, created_at
                          FROM orders WHERE idempotency_key = :ikey LIMIT 1'
                     );
                     $replay->execute([':ikey' => $idempotencyKey]);
                     $ex = $replay->fetch();
                     if ($ex) {
+                        if (($ex['payment_method'] ?? '') === 'PayMongo' && ($ex['order_status'] ?? '') === 'pending_payment') {
+                            $exSid = trim((string)($ex['paymongo_session_id'] ?? ''));
+                            $replayCheckoutUrl = '';
+                            if ($exSid !== '' && lt_paymongo_is_enabled()) {
+                                $pmLookup = lt_paymongo_request('GET', 'checkout_sessions/' . rawurlencode($exSid));
+                                if ($pmLookup['ok'] && is_array($pmLookup['data'])) {
+                                    $replayCheckoutUrl = (string)($pmLookup['data']['data']['attributes']['checkout_url'] ?? '');
+                                }
+                            }
+                            if ($replayCheckoutUrl !== '') {
+                                respond(200, [
+                                    'success'               => true,
+                                    'idempotent_replay'     => true,
+                                    'tracking_id'           => (string)$ex['tracking_id'],
+                                    'order_status'          => 'pending_payment',
+                                    'payment_method'        => 'PayMongo',
+                                    'paymongo_checkout_url' => $replayCheckoutUrl,
+                                ]);
+                            }
+                            respond(409, [
+                                'success' => false,
+                                'message' => 'Your PayMongo checkout is already being prepared. Please wait a moment or refresh and try again.',
+                            ]);
+                        }
                         $exDec = json_decode((string)($ex['items_json'] ?? ''), true);
                         respond(200, [
                             'success'                  => true,

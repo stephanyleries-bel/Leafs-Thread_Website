@@ -722,7 +722,7 @@ if ($adminInitials === '') {
     })();
   </script>
   <script src="../assets/js/assistant.js" data-api-url="../api/assistant.php" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility@2.2.333/dist/sienna-accessibility.umd.js" integrity="sha384-0KH2WYpIKGviyNd2L73jN0B5O/d6vMdncUyRe/ZuE1f9wLaExDOAJE6OH5TQRtOQ" crossorigin="anonymous" defer></script>
   <script src="../assets/js/sienna-enhancements.js" defer></script>
 </body>
 </html>

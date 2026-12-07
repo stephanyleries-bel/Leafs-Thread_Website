@@ -434,11 +434,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $existing = $check->fetch();
 
                     if ($existing) {
-                        if (($existing['status'] ?? '') === 'pending') {
-                            $error = 'An application with that email is already pending approval from the Main Manager.';
-                        } else {
-                            $error = 'A manager account with that email already exists. Please log in instead.';
-                        }
+                        $error = 'We could not start a new application with that email. If you already have a manager account or pending request, please log in or contact the Main Manager.';
                     } else {
                         // Invalidate any previous unused verification codes for this email
                         $pdo->prepare('UPDATE admin_signup_verifications SET used_at = NOW() WHERE email = :email AND used_at IS NULL')
@@ -1098,7 +1094,7 @@ function h(string $value): string
   </script>
 
   <script src="../assets/js/assistant.js" data-api-url="../api/assistant.php" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility@2.2.333/dist/sienna-accessibility.umd.js" integrity="sha384-0KH2WYpIKGviyNd2L73jN0B5O/d6vMdncUyRe/ZuE1f9wLaExDOAJE6OH5TQRtOQ" crossorigin="anonymous" defer></script>
   <script src="../assets/js/sienna-enhancements.js" defer></script>
 </body>
 </html>

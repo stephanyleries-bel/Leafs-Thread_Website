@@ -41,7 +41,11 @@ CREATE TABLE IF NOT EXISTS orders (
   KEY idx_orders_arch_created (archived_at, created_at, id),
   KEY idx_orders_status_created (order_status, created_at),
   KEY idx_orders_gcash_ref (gcash_reference),
-  KEY idx_orders_paymongo_sess (paymongo_session_id)
+  KEY idx_orders_paymongo_sess (paymongo_session_id),
+  KEY idx_orders_voucher_code (voucher_code),
+  KEY idx_orders_ship_voucher (shipping_voucher_code),
+  KEY idx_orders_email (customer_email),
+  KEY idx_orders_mobile (mobile_number)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS vouchers (

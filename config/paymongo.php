@@ -148,6 +148,80 @@ function lt_paymongo_verify_return_sig(string $trackingId, string $action, strin
 }
 
 /**
+ * Queries PayMongo for a Checkout Session and extracts normalized payment status, amount, and currency.
+ *
+ * @return array{ok:bool, is_paid:bool, payment_id:string, channel_label:string, paid_centavos:?int, currency:?string, error:string}
+ */
+function lt_paymongo_inspect_checkout_session(string $sessionId): array
+{
+    $sessionId = trim($sessionId);
+    if ($sessionId === '' || !lt_paymongo_is_enabled()) {
+        return [
+            'ok'            => false,
+            'is_paid'       => false,
+            'payment_id'    => '',
+            'channel_label' => '',
+            'paid_centavos' => null,
+            'currency'      => null,
+            'error'         => 'Invalid session or PayMongo disabled.',
+        ];
+    }
+
+    $pmRes = lt_paymongo_request('GET', 'checkout_sessions/' . rawurlencode($sessionId));
+    if (!$pmRes['ok'] || !is_array($pmRes['data'])) {
+        return [
+            'ok'            => false,
+            'is_paid'       => false,
+            'payment_id'    => '',
+            'channel_label' => '',
+            'paid_centavos' => null,
+            'currency'      => null,
+            'error'         => (string)($pmRes['error'] ?? 'Could not query PayMongo checkout session.'),
+        ];
+    }
+
+    $attrs    = $pmRes['data']['data']['attributes'] ?? [];
+    $payments = is_array($attrs['payments'] ?? null) ? $attrs['payments'] : [];
+    $piStatus = strtolower((string)($attrs['payment_intent']['attributes']['status'] ?? ''));
+
+    $isPaid       = ($piStatus === 'succeeded');
+    $paymentId    = '';
+    $channelLabel = '';
+    $paidCentavos = isset($attrs['payment_intent']['attributes']['amount']) && is_numeric($attrs['payment_intent']['attributes']['amount'])
+        ? (int)$attrs['payment_intent']['attributes']['amount']
+        : null;
+    $paidCurrency = !empty($attrs['payment_intent']['attributes']['currency'])
+        ? (string)$attrs['payment_intent']['attributes']['currency']
+        : null;
+
+    foreach ($payments as $p) {
+        $pStatus = strtolower((string)($p['attributes']['status'] ?? ''));
+        if ($pStatus === 'paid') {
+            $isPaid       = true;
+            $paymentId    = (string)($p['id'] ?? '');
+            $channelLabel = (string)($p['attributes']['source']['type'] ?? '');
+            if (isset($p['attributes']['amount']) && is_numeric($p['attributes']['amount'])) {
+                $paidCentavos = (int)$p['attributes']['amount'];
+            }
+            if (!empty($p['attributes']['currency'])) {
+                $paidCurrency = (string)$p['attributes']['currency'];
+            }
+            break;
+        }
+    }
+
+    return [
+        'ok'            => true,
+        'is_paid'       => $isPaid,
+        'payment_id'    => $paymentId,
+        'channel_label' => $channelLabel,
+        'paid_centavos' => $paidCentavos,
+        'currency'      => $paidCurrency,
+        'error'         => '',
+    ];
+}
+
+/**
  * Expires an active PayMongo Checkout Session so it can no longer be paid after cancellation.
  *
  * @return array{ok:bool, status:int, data:?array, error:string}
@@ -299,7 +373,7 @@ function lt_paymongo_verify_webhook_signature(string $rawBody, string $sigHeader
     $isLive    = str_starts_with(lt_paymongo_secret_key(), 'sk_live_');
     $expected  = $isLive ? ($parts['li'] ?? '') : ($parts['te'] ?? ($parts['li'] ?? ''));
 
-    if ($timestamp === '' || $expected === '') {
+    if ($timestamp === '' || !ctype_digit($timestamp) || $expected === '') {
         return false;
     }
 
@@ -359,16 +433,17 @@ function lt_paymongo_mark_order_paid(
         return ['confirmed' => false, 'already_confirmed' => false, 'was_rejected' => false, 'mismatch_reason' => 'session_mismatch', 'email_sent' => false, 'order' => $ord];
     }
 
-    if ($currency !== null && $currency !== '' && strtoupper($currency) !== 'PHP') {
+    $normCurrency = $currency !== null ? strtoupper(trim($currency)) : '';
+    if ($normCurrency !== 'PHP') {
         $pdo->rollBack();
-        lt_log_warning('PayMongo confirmation rejected: unexpected currency.', ['tracking_id' => $trackingId, 'currency' => $currency]);
+        lt_log_warning('PayMongo confirmation rejected: missing or unexpected currency.', ['tracking_id' => $trackingId, 'currency' => $currency]);
         return ['confirmed' => false, 'already_confirmed' => false, 'was_rejected' => false, 'mismatch_reason' => 'currency_mismatch', 'email_sent' => false, 'order' => $ord];
     }
 
     $expectedCentavos = (int)round(((float)$ord['total_amount']) * 100);
-    if ($paidCentavos !== null && $paidCentavos < $expectedCentavos) {
+    if ($paidCentavos === null || $paidCentavos < $expectedCentavos) {
         $pdo->rollBack();
-        lt_log_warning('PayMongo confirmation rejected: paid amount less than order total.', [
+        lt_log_warning('PayMongo confirmation rejected: missing or insufficient paid amount.', [
             'tracking_id' => $trackingId,
             'paid'        => $paidCentavos,
             'expected'    => $expectedCentavos,

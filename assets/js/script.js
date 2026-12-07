@@ -571,6 +571,7 @@
     lastFocused = document.activeElement;
     el.overlay.hidden = false;
     requestAnimationFrame(() => el.overlay.classList.add("visible"));
+    el.cartDrawer.inert = false;
     el.cartDrawer.classList.add("open");
     el.cartDrawer.setAttribute("aria-hidden", "false");
     setPageScrollLock(true);
@@ -581,6 +582,7 @@
     el.overlay.classList.remove("visible");
     el.cartDrawer.classList.remove("open");
     el.cartDrawer.setAttribute("aria-hidden", "true");
+    el.cartDrawer.inert = true;
     setPageScrollLock(false);
     setTimeout(() => {
       if (!el.cartDrawer.classList.contains("open")) el.overlay.hidden = true;
@@ -2108,6 +2110,7 @@
       }
     }
 
+    handleEmailReceipt();
     el.checkoutView.hidden = true;
     el.confirmationView.hidden = false;
     $(".modal-dialog", el.modal).scrollTop = 0;
@@ -3397,12 +3400,31 @@
   function setupHeroReel() {
     const video = $("#heroVideo");
     if (!video) return;
-    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    const saveData = !!(conn && (conn.saveData || conn.effectiveType === "slow-2g" || conn.effectiveType === "2g"));
+    if (reducedMotion || saveData) {
       video.removeAttribute("autoplay");
       video.pause();
       return;
     }
-    video.play().catch(() => {});
+    if ("IntersectionObserver" in window) {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              video.play().catch(() => {});
+            } else if (!video.paused) {
+              video.pause();
+            }
+          });
+        },
+        { threshold: 0.25 }
+      );
+      observer.observe(video);
+    } else {
+      video.play().catch(() => {});
+    }
   }
 
   /* ---------- Load public GCash payment config from .env ---------- */
@@ -3593,14 +3615,20 @@
   /* ---------- Init ---------- */
   async function init() {
     el.year.textContent = new Date().getFullYear();
-    await Promise.all([loadProductsFromServer(), loadPaymentConfig(), loadPublicVouchers(), loadReviewSummaries()]);
+    if (el.cartDrawer) el.cartDrawer.inert = true;
+
+    // Render and wire core interactions immediately so nav, cart, and tracker are responsive right away
     renderProducts();
     renderCart();
     buildQR();
-    initAddressSelector();
     bindEvents();
     setupScrollSpy();
     setupHeroReel();
+    initAddressSelector();
+
+    await Promise.all([loadProductsFromServer(), loadPaymentConfig(), loadPublicVouchers(), loadReviewSummaries()]);
+    renderProducts();
+    renderCart();
 
     // Handle PayMongo automatic return (?paymongo_status=success|cancelled&tracking_id=LT-...)
     try {

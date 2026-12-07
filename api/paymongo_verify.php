@@ -148,6 +148,7 @@ try {
                         $restoreBySku[$sku][$sz] = ($restoreBySku[$sku][$sz] ?? 0) + $qty;
                     }
                 }
+                ksort($restoreBySku);
                 $lockP = $pdo->prepare('SELECT id, price, variants_json FROM products WHERE sku = :sku FOR UPDATE');
                 $updP  = $pdo->prepare('UPDATE products SET variants_json = :variants WHERE id = :id');
                 foreach ($restoreBySku as $sku => $szMap) {
@@ -182,20 +183,80 @@ try {
         ]);
     }
 
-    $buildReceiptResponse = static function (array $row, bool $emailSent): array {
+    $maskName = static function (string $name): string {
+        $name = trim($name);
+        if ($name === '') {
+            return '—';
+        }
+        $parts = preg_split('/\s+/u', $name) ?: [];
+        $masked = [];
+        foreach ($parts as $idx => $part) {
+            $len = mb_strlen($part);
+            if ($len <= 1) {
+                $masked[] = $part . '••';
+            } elseif ($idx === 0 && $len >= 3) {
+                $masked[] = mb_substr($part, 0, 2) . '•••';
+            } else {
+                $masked[] = mb_substr($part, 0, 1) . '•••';
+            }
+        }
+        return implode(' ', $masked);
+    };
+
+    $maskEmail = static function (string $email): string {
+        $email = trim($email);
+        if ($email === '' || !str_contains($email, '@')) {
+            return '';
+        }
+        [$local, $domain] = explode('@', $email, 2);
+        return mb_substr($local, 0, min(2, mb_strlen($local))) . '•••@' . $domain;
+    };
+
+    $maskMobile = static function (string $mobile): string {
+        $digits = preg_replace('/\D/', '', $mobile) ?? '';
+        if (strlen($digits) < 7) {
+            return '••••';
+        }
+        return substr($digits, 0, 2) . '•••••••' . substr($digits, -2);
+    };
+
+    $maskAddress = static function (string $address): string {
+        $address = trim($address);
+        if ($address === '') {
+            return '—';
+        }
+        $parts = array_values(array_filter(array_map('trim', explode(',', $address)), static fn($p) => $p !== ''));
+        if (count($parts) >= 3) {
+            return '••••, ' . implode(', ', array_slice($parts, -2));
+        }
+        if (count($parts) === 2) {
+            return '••••, ' . $parts[1];
+        }
+        return '•••• (Address hidden for privacy)';
+    };
+
+    $maskRef = static function (string $ref): string {
+        $ref = trim($ref);
+        if ($ref === '') {
+            return '';
+        }
+        return strlen($ref) <= 4 ? '••••' : '••••' . substr($ref, -4);
+    };
+
+    $buildReceiptResponse = static function (array $row, bool $emailSent) use ($maskName, $maskEmail, $maskMobile, $maskAddress, $maskRef): array {
         $decoded = json_decode((string)($row['items_json'] ?? ''), true);
         return [
             'success'                  => true,
             'paid'                     => true,
             'tracking_id'              => (string)$row['tracking_id'],
             'order_status'             => (string)$row['order_status'],
-            'customer_name'            => (string)$row['customer_name'],
-            'customer_email'           => (string)($row['customer_email'] ?? ''),
-            'mobile_number'            => (string)($row['mobile_number'] ?? ''),
-            'delivery_address'         => (string)($row['delivery_address'] ?? ''),
-            'order_notes'              => (string)($row['order_notes'] ?? ''),
+            'customer_name'            => $maskName((string)$row['customer_name']),
+            'customer_email'           => $maskEmail((string)($row['customer_email'] ?? '')),
+            'mobile_number'            => $maskMobile((string)($row['mobile_number'] ?? '')),
+            'delivery_address'         => $maskAddress((string)($row['delivery_address'] ?? '')),
+            'order_notes'              => '',
             'payment_method'           => (string)($row['payment_method'] ?? 'PayMongo'),
-            'gcash_reference'          => (string)($row['gcash_reference'] ?? ''),
+            'gcash_reference'          => $maskRef((string)($row['gcash_reference'] ?? '')),
             'items'                    => is_array($decoded['items'] ?? null) ? $decoded['items'] : [],
             'subtotal'                 => (float)($decoded['subtotal'] ?? $row['total_amount']),
             'shipping'                 => (float)($decoded['shipping'] ?? 0),

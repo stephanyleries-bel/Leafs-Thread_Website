@@ -605,9 +605,17 @@ try {
                         $maxDiscount = null;
                     }
 
+                    $curVStmt = $pdo->prepare('SELECT code, used_count FROM vouchers WHERE id = :id LIMIT 1');
+                    $curVStmt->execute([':id' => $voucherId]);
+                    $curVRow = $curVStmt->fetch();
+
                     $chkCode = $pdo->prepare('SELECT id FROM vouchers WHERE code = :code AND id <> :id LIMIT 1');
                     $chkCode->execute([':code' => $code, ':id' => $voucherId]);
-                    if ($chkCode->fetch()) {
+                    if (!$curVRow) {
+                        $flashError = 'Voucher not found.';
+                    } elseif ((int)($curVRow['used_count'] ?? 0) > 0 && strtoupper((string)$curVRow['code']) !== $code) {
+                        $flashError = 'Cannot rename voucher code "' . (string)$curVRow['code'] . '" because it has already been redeemed. Create a new voucher instead.';
+                    } elseif ($chkCode->fetch()) {
                         $flashError = 'Another voucher already uses code "' . $code . '". Please choose a different code.';
                     } else {
                         $updV = $pdo->prepare(
@@ -2199,6 +2207,25 @@ if ($adminInitials === '') {
     </div>
   </main>
 
+  <!-- Manager Payment Receipt Lightbox -->
+  <div class="admin-receipt-modal" id="adminReceiptModal" role="dialog" aria-modal="true" aria-labelledby="adminReceiptTitle" hidden>
+    <div class="admin-receipt-dialog">
+      <div class="admin-receipt-header">
+        <div>
+          <h3 id="adminReceiptTitle">Payment Receipt Screenshot</h3>
+          <p id="adminReceiptMeta" class="table-sub"></p>
+        </div>
+        <button type="button" class="icon-btn" id="closeAdminReceiptModal" aria-label="Close receipt preview">&times;</button>
+      </div>
+      <div class="admin-receipt-body">
+        <img id="adminReceiptImg" alt="Customer uploaded payment receipt">
+      </div>
+      <div class="admin-receipt-footer">
+        <a id="adminReceiptOpenFull" href="#" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Open Full Image</a>
+      </div>
+    </div>
+  </div>
+
   <script src="../assets/js/confirm-modal.js"></script>
   <script>
     (function () {
@@ -3378,26 +3405,8 @@ if ($adminInitials === '') {
     })();
   </script>
 
-  <!-- Manager Payment Receipt Lightbox -->
-  <div class="admin-receipt-modal" id="adminReceiptModal" role="dialog" aria-modal="true" aria-labelledby="adminReceiptTitle" hidden>
-    <div class="admin-receipt-dialog">
-      <div class="admin-receipt-header">
-        <div>
-          <h3 id="adminReceiptTitle">Payment Receipt Screenshot</h3>
-          <p id="adminReceiptMeta" class="table-sub"></p>
-        </div>
-        <button type="button" class="icon-btn" id="closeAdminReceiptModal" aria-label="Close receipt preview">&times;</button>
-      </div>
-      <div class="admin-receipt-body">
-        <img id="adminReceiptImg" alt="Customer uploaded payment receipt">
-      </div>
-      <div class="admin-receipt-footer">
-        <a id="adminReceiptOpenFull" href="#" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Open Full Image</a>
-      </div>
-    </div>
-  </div>
   <script src="../assets/js/assistant.js" data-api-url="../api/assistant.php" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility@2.2.333/dist/sienna-accessibility.umd.js" integrity="sha384-0KH2WYpIKGviyNd2L73jN0B5O/d6vMdncUyRe/ZuE1f9wLaExDOAJE6OH5TQRtOQ" crossorigin="anonymous" defer></script>
   <script src="../assets/js/sienna-enhancements.js" defer></script>
 </body>
 </html>

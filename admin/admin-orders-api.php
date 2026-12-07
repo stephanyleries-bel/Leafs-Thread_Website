@@ -124,6 +124,50 @@ try {
                 ]);
             }
 
+            // Before rejecting a pending_payment PayMongo order, verify live status on PayMongo
+            // and expire its Checkout Session if unpaid (outside the DB transaction).
+            if ($newStatus === 'rejected') {
+                $preStmt = $pdo->prepare(
+                    'SELECT tracking_id, payment_method, order_status, paymongo_session_id
+                     FROM orders
+                     WHERE id = :id
+                     LIMIT 1'
+                );
+                $preStmt->execute([':id' => $orderId]);
+                $preOrd = $preStmt->fetch();
+                if (
+                    $preOrd
+                    && (string)($preOrd['payment_method'] ?? '') === 'PayMongo'
+                    && (string)($preOrd['order_status'] ?? '') === 'pending_payment'
+                ) {
+                    $pmSid = trim((string)($preOrd['paymongo_session_id'] ?? ''));
+                    if ($pmSid !== '') {
+                        require_once dirname(__DIR__) . '/config/paymongo.php';
+                        if (lt_paymongo_is_enabled()) {
+                            $inspect = lt_paymongo_inspect_checkout_session($pmSid);
+                            if ($inspect['ok'] && $inspect['is_paid']) {
+                                lt_paymongo_mark_order_paid(
+                                    $pdo,
+                                    (string)$preOrd['tracking_id'],
+                                    $inspect['payment_id'],
+                                    $inspect['channel_label'],
+                                    $pmSid,
+                                    $inspect['paid_centavos'],
+                                    $inspect['currency']
+                                );
+                                orders_api_respond(409, [
+                                    'success' => false,
+                                    'message' => 'Order #' . $preOrd['tracking_id'] . ' was already paid on PayMongo and has been automatically confirmed instead of rejected.',
+                                ]);
+                            }
+                            if ($inspect['ok']) {
+                                lt_paymongo_expire_checkout_session($pmSid);
+                            }
+                        }
+                    }
+                }
+            }
+
             $pdo->beginTransaction();
             $selOrd = $pdo->prepare(
                 'SELECT id, tracking_id, customer_name, customer_email, total_amount, payment_method,
@@ -191,6 +235,7 @@ try {
                         $restoreBySku[$sku][$sz] = ($restoreBySku[$sku][$sz] ?? 0) + $qty;
                     }
                 }
+                ksort($restoreBySku);
                 $lockP = $pdo->prepare('SELECT id, price, variants_json FROM products WHERE sku = :sku FOR UPDATE');
                 $updP  = $pdo->prepare('UPDATE products SET variants_json = :variants WHERE id = :id');
                 foreach ($restoreBySku as $sku => $szMap) {
@@ -514,8 +559,8 @@ try {
 
     $listStmt = $pdo->prepare(
         "SELECT id, tracking_id, customer_name, customer_email, mobile_number, delivery_address,
-                items_json, total_amount, payment_method, gcash_reference, payment_receipt,
-                order_status, status_note, voucher_code, discount_amount,
+                order_notes, items_json, total_amount, payment_method, gcash_reference, payment_receipt,
+                paymongo_payment_id, order_status, status_note, voucher_code, discount_amount,
                 shipping_voucher_code, shipping_discount_amount, created_at, archived_at
          FROM orders
          {$whereSql}
@@ -565,9 +610,11 @@ try {
             'customer_email'           => (string)($o['customer_email'] ?? ''),
             'mobile_number'            => (string)$o['mobile_number'],
             'delivery_address'         => (string)$o['delivery_address'],
+            'order_notes'              => (string)($o['order_notes'] ?? ''),
             'items'                    => $items,
             'payment_method'           => (string)$o['payment_method'],
             'gcash_reference'          => (string)($o['gcash_reference'] ?? ''),
+            'paymongo_payment_id'      => (string)($o['paymongo_payment_id'] ?? ''),
             'has_receipt'              => !empty($o['payment_receipt']),
             'receipt_url'              => !empty($o['payment_receipt']) ? ('view-receipt.php?order_id=' . (int)$o['id']) : '',
             'total_amount'             => (float)$o['total_amount'],

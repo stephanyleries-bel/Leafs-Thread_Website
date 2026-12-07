@@ -870,7 +870,7 @@ function evaluate_voucher(
             $conds  = [];
             $params = [':code1' => $code, ':code2' => $code];
             if ($cleanEmail !== '') {
-                $conds[] = 'LOWER(customer_email) = :email';
+                $conds[] = 'customer_email = :email';
                 $params[':email'] = $cleanEmail;
             }
             if (!empty($mobileVariants)) {
@@ -1050,28 +1050,36 @@ function start_secure_session(int $idleTimeoutSeconds = 7200, bool $touchActivit
 /**
  * Best-effort client IP address for audit trails and rate limiting.
  * Only trusts proxy headers when TRUST_PROXY=true in .env to prevent IP spoofing.
+ * Only trusts CF-Connecting-IP when TRUST_CLOUDFLARE=true in .env.
  */
 function get_client_ip(): string
 {
-    $trustProxy = in_array(strtolower(trim(env('TRUST_PROXY', 'false'))), ['1', 'true', 'yes', 'on'], true);
-    $candidates = $trustProxy
-        ? [
-            $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '',
-            $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '',
-            $_SERVER['REMOTE_ADDR'] ?? '',
-        ]
-        : [
-            $_SERVER['REMOTE_ADDR'] ?? '',
-        ];
+    $trustProxy      = in_array(strtolower(trim(env('TRUST_PROXY', 'false'))), ['1', 'true', 'yes', 'on'], true);
+    $trustCloudflare = in_array(strtolower(trim(env('TRUST_CLOUDFLARE', 'false'))), ['1', 'true', 'yes', 'on'], true);
 
-    foreach ($candidates as $raw) {
-        if (!is_string($raw) || trim($raw) === '') {
-            continue;
+    if ($trustProxy && $trustCloudflare) {
+        $cfIp = trim((string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
+        if ($cfIp !== '' && filter_var($cfIp, FILTER_VALIDATE_IP)) {
+            return mb_substr($cfIp, 0, 45);
         }
-        $first = trim(explode(',', $raw)[0]);
-        if ($first !== '' && filter_var($first, FILTER_VALIDATE_IP)) {
-            return mb_substr($first, 0, 45);
+    }
+
+    if ($trustProxy) {
+        $xff = trim((string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
+        if ($xff !== '') {
+            // Take the rightmost valid IP added by the trusted reverse proxy (leftmost is client-spoofable).
+            $parts = array_reverse(array_map('trim', explode(',', $xff)));
+            foreach ($parts as $ip) {
+                if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
+                    return mb_substr($ip, 0, 45);
+                }
+            }
         }
+    }
+
+    $remote = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
+    if ($remote !== '' && filter_var($remote, FILTER_VALIDATE_IP)) {
+        return mb_substr($remote, 0, 45);
     }
     return '';
 }
@@ -1278,7 +1286,8 @@ function expire_stale_pending_orders(PDO $pdo, ?int $expiryHours = null): int
 
         $pmHours = max(1, (int)env('PAYMONGO_PENDING_EXPIRY_HOURS', '2'));
         $selStale = $pdo->prepare(
-            'SELECT id FROM orders
+            'SELECT id, tracking_id, order_status, payment_method, paymongo_session_id
+             FROM orders
              WHERE (order_status = "pending_verification" AND created_at < DATE_SUB(NOW(), INTERVAL :hrs HOUR))
                 OR (order_status = "pending_payment" AND created_at < DATE_SUB(NOW(), INTERVAL :pmHrs HOUR))
              ORDER BY id ASC
@@ -1287,9 +1296,9 @@ function expire_stale_pending_orders(PDO $pdo, ?int $expiryHours = null): int
         $selStale->bindValue(':hrs', $hours, PDO::PARAM_INT);
         $selStale->bindValue(':pmHrs', $pmHours, PDO::PARAM_INT);
         $selStale->execute();
-        $staleIds = $selStale->fetchAll(PDO::FETCH_COLUMN);
+        $staleRows = $selStale->fetchAll();
 
-        if (empty($staleIds)) {
+        if (empty($staleRows)) {
             return 0;
         }
 
@@ -1302,19 +1311,61 @@ function expire_stale_pending_orders(PDO $pdo, ?int $expiryHours = null): int
         $restV    = $pdo->prepare('UPDATE vouchers SET used_count = GREATEST(0, used_count - 1) WHERE code = :code');
         $updOrd   = $pdo->prepare('UPDATE orders SET order_status = "rejected", status_note = :note WHERE id = :id');
 
-        $note      = 'Automatically cancelled — payment was not verified within ' . $hours . ' hours.';
         $cancelled = 0;
 
-        foreach ($staleIds as $rawId) {
-            $oid = (int)$rawId;
+        foreach ($staleRows as $staleRow) {
+            $oid = (int)($staleRow['id'] ?? 0);
+            if ($oid <= 0) {
+                continue;
+            }
             try {
+                // For pending_payment PayMongo orders, verify live status with PayMongo before expiring
+                // so a customer who already paid (e.g. delayed webhook) is confirmed instead of rejected.
+                if (
+                    (string)($staleRow['order_status'] ?? '') === 'pending_payment'
+                    && (string)($staleRow['payment_method'] ?? '') === 'PayMongo'
+                ) {
+                    $pmSessionId = trim((string)($staleRow['paymongo_session_id'] ?? ''));
+                    if ($pmSessionId !== '') {
+                        require_once __DIR__ . '/paymongo.php';
+                        if (lt_paymongo_is_enabled()) {
+                            $inspect = lt_paymongo_inspect_checkout_session($pmSessionId);
+                            if (!$inspect['ok']) {
+                                // PayMongo unreachable — skip expiring this order on this run
+                                lt_log_warning('Skipped auto-expiring PayMongo order #' . (string)($staleRow['tracking_id'] ?? $oid) . ': ' . $inspect['error']);
+                                continue;
+                            }
+                            if ($inspect['is_paid']) {
+                                lt_paymongo_mark_order_paid(
+                                    $pdo,
+                                    (string)$staleRow['tracking_id'],
+                                    $inspect['payment_id'],
+                                    $inspect['channel_label'],
+                                    $pmSessionId,
+                                    $inspect['paid_centavos'],
+                                    $inspect['currency']
+                                );
+                                continue;
+                            }
+                            // Still unpaid — invalidate the hosted checkout link before rolling back inventory
+                            lt_paymongo_expire_checkout_session($pmSessionId);
+                        }
+                    }
+                }
+
                 $pdo->beginTransaction();
                 $lockOrd->execute([':id' => $oid]);
                 $ordRow = $lockOrd->fetch();
-                if (!$ordRow || !in_array((string)($ordRow['order_status'] ?? ''), ['pending_verification', 'pending_payment'], true)) {
+                $lockedStatus = (string)($ordRow['order_status'] ?? '');
+                if (!$ordRow || !in_array($lockedStatus, ['pending_verification', 'pending_payment'], true)) {
                     $pdo->rollBack();
                     continue;
                 }
+
+                $expiryHours = ($lockedStatus === 'pending_payment') ? $pmHours : $hours;
+                $note = ($lockedStatus === 'pending_payment')
+                    ? 'Automatically cancelled — online payment was not completed within ' . $expiryHours . ' hours.'
+                    : 'Automatically cancelled — payment was not verified within ' . $expiryHours . ' hours.';
 
                 $decoded      = json_decode((string)($ordRow['items_json'] ?? ''), true);
                 $ordItems     = is_array($decoded['items'] ?? null) ? $decoded['items'] : [];
@@ -1327,6 +1378,7 @@ function expire_stale_pending_orders(PDO $pdo, ?int $expiryHours = null): int
                         $restoreBySku[$sku][$sz] = ($restoreBySku[$sku][$sz] ?? 0) + $qty;
                     }
                 }
+                ksort($restoreBySku);
 
                 foreach ($restoreBySku as $sku => $szMap) {
                     $lockProd->execute([':sku' => $sku]);
@@ -1365,9 +1417,10 @@ function expire_stale_pending_orders(PDO $pdo, ?int $expiryHours = null): int
                     'target_type' => 'order',
                     'target_id'   => (string)$ordRow['tracking_id'],
                     'details'     => sprintf(
-                        'Order #%s was automatically cancelled after %d hours without payment verification; stock and vouchers restored.',
+                        'Order #%s was automatically cancelled after %d hours without payment%s; stock and vouchers restored.',
                         (string)$ordRow['tracking_id'],
-                        $hours
+                        $expiryHours,
+                        $lockedStatus === 'pending_payment' ? ' completion' : ' verification'
                     ),
                 ]);
             } catch (Throwable $inner) {
