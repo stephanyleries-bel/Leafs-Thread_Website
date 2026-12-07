@@ -224,7 +224,7 @@ function build_audit_query(array $overrides = []): string
         'actor'    => $actor,
         'from'     => $dateFrom,
         'to'       => $dateTo,
-        'per_page' => $perPage !== 25 ? $perPage : null,
+        'per_page' => $perPage !== 10 ? $perPage : null,
         'page'     => $page,
     ];
     foreach ($overrides as $k => $v) {
@@ -238,7 +238,7 @@ function build_audit_query(array $overrides = []): string
     if (($params['page'] ?? null) == 1) {
         unset($params['page']);
     }
-    if (($params['per_page'] ?? null) == 25) {
+    if (($params['per_page'] ?? null) == 10) {
         unset($params['per_page']);
     }
     $qs = http_build_query($params);
@@ -452,7 +452,7 @@ if ($adminInitials === '') {
         </div>
 
         <form method="GET" action="audit-logs.php" class="audit-filter-bar">
-          <?php if ($perPage !== 25): ?>
+          <?php if ($perPage !== 10): ?>
             <input type="hidden" name="per_page" value="<?= $perPage ?>">
           <?php endif; ?>
           <div class="audit-filter-field audit-filter-search">

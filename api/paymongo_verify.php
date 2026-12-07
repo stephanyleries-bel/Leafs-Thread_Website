@@ -86,44 +86,54 @@ try {
     $curStatus = (string)($ord['order_status'] ?? '');
     $sessionId = trim((string)($ord['paymongo_session_id'] ?? ''));
 
-    // Handle explicit cancellation on return from PayMongo (only if still pending_payment and unpaid on PayMongo)
+    // Handle explicit cancellation on return from PayMongo (only if still pending_payment and verified unpaid on PayMongo)
     if ($action === 'cancel') {
+        $cancelledInDb = false;
         if ($curStatus === 'pending_payment') {
             // Confirm with PayMongo that the session was NOT already paid before cancelling
             if ($sessionId !== '' && lt_paymongo_is_enabled()) {
-                $checkRes = lt_paymongo_request('GET', 'checkout_sessions/' . rawurlencode($sessionId));
-                if ($checkRes['ok'] && is_array($checkRes['data'])) {
-                    $cAttrs    = $checkRes['data']['data']['attributes'] ?? [];
-                    $cPayments = is_array($cAttrs['payments'] ?? null) ? $cAttrs['payments'] : [];
-                    $cPiStatus = strtolower((string)($cAttrs['payment_intent']['attributes']['status'] ?? ''));
-                    $alreadyPaid = ($cPiStatus === 'succeeded');
-                    $paidPid = '';
-                    $paidChan = '';
-                    $paidAmt = null;
-                    $paidCur = null;
-                    foreach ($cPayments as $cp) {
-                        if (strtolower((string)($cp['attributes']['status'] ?? '')) === 'paid') {
-                            $alreadyPaid = true;
-                            $paidPid  = (string)($cp['id'] ?? '');
-                            $paidChan = (string)($cp['attributes']['source']['type'] ?? '');
-                            $paidAmt  = isset($cp['attributes']['amount']) ? (int)$cp['attributes']['amount'] : null;
-                            $paidCur  = isset($cp['attributes']['currency']) ? (string)$cp['attributes']['currency'] : null;
-                            break;
-                        }
-                    }
-                    if ($alreadyPaid) {
-                        $mark = lt_paymongo_mark_order_paid($pdo, $trackingId, $paidPid, $paidChan, $sessionId, $paidAmt, $paidCur);
-                        if ($mark['confirmed'] && is_array($mark['order'])) {
-                            pm_verify_respond(200, [
-                                'success'     => true,
-                                'paid'        => true,
-                                'status'      => 'confirmed',
-                                'tracking_id' => $trackingId,
-                                'message'     => 'Your payment was already completed and your order is confirmed.',
-                            ]);
-                        }
-                    }
+                $inspect = lt_paymongo_inspect_checkout_session($sessionId);
+                if (!$inspect['ok']) {
+                    lt_log_warning('PayMongo cancel aborted: could not inspect checkout session', [
+                        'tracking_id' => $trackingId,
+                        'session_id'  => $sessionId,
+                        'error'       => $inspect['error'],
+                    ]);
+                    pm_verify_respond(502, [
+                        'success' => false,
+                        'paid'    => false,
+                        'status'  => 'pending_payment',
+                        'message' => 'Could not verify your payment status with PayMongo right now. Please try again in a moment.',
+                    ]);
                 }
+
+                if ($inspect['is_paid']) {
+                    $mark = lt_paymongo_mark_order_paid(
+                        $pdo,
+                        $trackingId,
+                        $inspect['payment_id'],
+                        $inspect['channel_label'],
+                        $sessionId,
+                        $inspect['paid_centavos'],
+                        $inspect['currency']
+                    );
+                    if ($mark['confirmed'] && is_array($mark['order'])) {
+                        pm_verify_respond(200, [
+                            'success'     => true,
+                            'paid'        => true,
+                            'status'      => 'confirmed',
+                            'tracking_id' => $trackingId,
+                            'message'     => 'Your payment was already completed and your order is confirmed.',
+                        ]);
+                    }
+                    pm_verify_respond(409, [
+                        'success' => false,
+                        'paid'    => false,
+                        'status'  => 'pending_payment',
+                        'message' => 'A payment was detected for this order and is being verified. Please check Track Order shortly.',
+                    ]);
+                }
+
                 // Expire the hosted PayMongo session so it cannot be paid later
                 lt_paymongo_expire_checkout_session($sessionId);
             }
@@ -172,8 +182,23 @@ try {
                 $pdo->prepare(
                     'UPDATE orders SET order_status = "rejected", status_note = "Customer cancelled PayMongo checkout." WHERE id = :id'
                 )->execute([':id' => (int)$locked['id']]);
+                $cancelledInDb = true;
             }
             $pdo->commit();
+
+            if ($cancelledInDb) {
+                log_audit_event($pdo, [
+                    'actor_id'    => null,
+                    'actor_name'  => (string)($ord['customer_name'] ?? 'Customer'),
+                    'actor_email' => (string)($ord['customer_email'] ?? ''),
+                    'actor_role'  => 'Customer',
+                    'category'    => 'orders',
+                    'action'      => 'Customer Cancelled PayMongo Checkout',
+                    'target_type' => 'order',
+                    'target_id'   => $trackingId,
+                    'details'     => sprintf('Order #%s was cancelled on return from PayMongo; reserved stock and vouchers restored.', $trackingId),
+                ]);
+            }
         }
         pm_verify_respond(200, [
             'success' => true,

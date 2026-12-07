@@ -388,6 +388,11 @@ if ($shippingVoucherCode !== '' && !isset($errors['items_json'])) {
 
 $serverTotal = max(0.0, round($subtotal + $shipping - $discountAmount - $shippingDiscountAmount, 2));
 
+if ($paymentMethod === 'PayMongo' && !isset($errors['payment_method']) && !isset($errors['items_json'])
+    && (int)round($serverTotal * 100) < 2000) {
+    $errors['payment_method'] = 'PayMongo requires a minimum total of ₱20.00. Please use Cash on Delivery or manual Online Payment for smaller totals.';
+}
+
 if (!isset($errors['total_amount']) && !isset($errors['items_json']) && !isset($errors['voucher_code']) && !isset($errors['shipping_voucher_code'])
     && abs((float)$clientTotal - $serverTotal) > 0.01) {
     $errors['total_amount'] = 'Order total does not match current prices. Please refresh and try again.';
@@ -545,7 +550,13 @@ try {
         $lockProd->execute([':sku' => $sku]);
         $prodRow = $lockProd->fetch();
         if (!$prodRow) {
-            continue;
+            $pdo->rollBack();
+            $cleanupReceipt();
+            respond(422, [
+                'success' => false,
+                'message' => 'One of the items in your cart is no longer available. Please refresh and try again.',
+                'errors'  => ['items_json' => 'Item no longer available.'],
+            ]);
         }
         $variants = normalize_product_variants($prodRow['variants_json'] ?? null, (float)$prodRow['price']);
         foreach ($sizeQtyMap as $sz => $q) {
@@ -714,26 +725,32 @@ if ($paymentMethod === 'PayMongo') {
         // Restore stock & voucher usage and remove the failed pending order so no inventory is held
         try {
             $pdo->beginTransaction();
-            foreach ($deductBySku as $sku => $sizeQtyMap) {
-                $lockProd->execute([':sku' => $sku]);
-                $pRow = $lockProd->fetch();
-                if ($pRow) {
-                    $vars = normalize_product_variants($pRow['variants_json'] ?? null, (float)$pRow['price']);
-                    foreach ($sizeQtyMap as $sz => $q) {
-                        $vars[$sz]['stock'] = (int)($vars[$sz]['stock'] ?? 0) + $q;
+            $lockOrd = $pdo->prepare('SELECT id, order_status FROM orders WHERE tracking_id = :tid FOR UPDATE');
+            $lockOrd->execute([':tid' => $trackingId]);
+            $lockedOrd = $lockOrd->fetch();
+
+            if ($lockedOrd && (string)($lockedOrd['order_status'] ?? '') === 'pending_payment') {
+                foreach ($deductBySku as $sku => $sizeQtyMap) {
+                    $lockProd->execute([':sku' => $sku]);
+                    $pRow = $lockProd->fetch();
+                    if ($pRow) {
+                        $vars = normalize_product_variants($pRow['variants_json'] ?? null, (float)$pRow['price']);
+                        foreach ($sizeQtyMap as $sz => $q) {
+                            $vars[$sz]['stock'] = (int)($vars[$sz]['stock'] ?? 0) + $q;
+                        }
+                        $updateProd->execute([':variants' => json_encode($vars), ':id' => (int)$pRow['id']]);
                     }
-                    $updateProd->execute([':variants' => json_encode($vars), ':id' => (int)$pRow['id']]);
                 }
+                $restV = $pdo->prepare('UPDATE vouchers SET used_count = GREATEST(0, used_count - 1) WHERE code = :code');
+                if ($appliedVoucher !== null) {
+                    $restV->execute([':code' => $voucherCode]);
+                }
+                if ($appliedShippingVoucher !== null) {
+                    $restV->execute([':code' => $shippingVoucherCode]);
+                }
+                $pdo->prepare('DELETE FROM orders WHERE id = :id AND order_status = "pending_payment"')
+                    ->execute([':id' => (int)$lockedOrd['id']]);
             }
-            $restV = $pdo->prepare('UPDATE vouchers SET used_count = GREATEST(0, used_count - 1) WHERE code = :code');
-            if ($appliedVoucher !== null) {
-                $restV->execute([':code' => $voucherCode]);
-            }
-            if ($appliedShippingVoucher !== null) {
-                $restV->execute([':code' => $shippingVoucherCode]);
-            }
-            $pdo->prepare('DELETE FROM orders WHERE tracking_id = :tid AND order_status = "pending_payment"')
-                ->execute([':tid' => $trackingId]);
             $pdo->commit();
         } catch (Throwable $rbEx) {
             if ($pdo->inTransaction()) {
