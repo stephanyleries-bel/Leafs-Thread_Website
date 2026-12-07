@@ -69,6 +69,9 @@ $ordersRangeEnd   = 0;
 $latestOrderId    = 0;
 $reviews          = [];
 $reviewCount      = 0;
+$reviewsPage      = 1;
+$reviewsPerPage   = 10;
+$reviewsTotalPages = 1;
 $avgStoreRating   = 0.0;
 $productRatings   = [];
 $productNameBySku = [];
@@ -122,16 +125,41 @@ function save_product_image(array $file, string $prefix, ?string &$errorMsg): ?s
     return 'assets/products/' . $filename;
 }
 
+function delete_uploaded_product_image(?string $relPath): void
+{
+    $rel = trim((string)$relPath);
+    if ($rel === '' || !str_starts_with($rel, 'assets/products/')) {
+        return;
+    }
+    $basename = basename($rel);
+    $seedFiles = [
+        'katsa-shirt-front.jpg',
+        'katsa-shirt-back.jpg',
+        'katsa-pants-front.jpg',
+        'katsa-pants-back.jpg',
+    ];
+    if (in_array($basename, $seedFiles, true)) {
+        return;
+    }
+    $full = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'assets' . DIRECTORY_SEPARATOR . 'products' . DIRECTORY_SEPARATOR . $basename;
+    if (is_file($full)) {
+        @unlink($full);
+    }
+}
+
 try {
     $pdo = get_db(false);
     ensure_portal_tables($pdo);
+    expire_stale_pending_orders($pdo);
 
-    // Verify the current session user is still approved in the database
-    $meStmt = $pdo->prepare('SELECT id, full_name, email, role, status FROM admins WHERE id = :id LIMIT 1');
+    // Verify the current session user is still approved and session version matches
+    $meStmt = $pdo->prepare('SELECT id, full_name, email, role, status, session_version FROM admins WHERE id = :id LIMIT 1');
     $meStmt->execute([':id' => $adminId]);
     $currentAdmin = $meStmt->fetch();
 
-    if (!$currentAdmin || ($currentAdmin['status'] ?? '') !== 'approved') {
+    $sessVer = (int)($_SESSION['admin_session_version'] ?? 0);
+    $dbVer   = (int)($currentAdmin['session_version'] ?? 1);
+    if (!$currentAdmin || ($currentAdmin['status'] ?? '') !== 'approved' || ($sessVer > 0 && $sessVer !== $dbVer)) {
         $_SESSION = [];
         session_destroy();
         header('Location: admin-auth.php?mode=login&revoked=1');
@@ -225,8 +253,11 @@ try {
                     : null;
 
                 if ($uploadError !== null) {
+                    delete_uploaded_product_image($imageUrl);
+                    delete_uploaded_product_image($backImageUrl);
                     $flashError = $uploadError;
                 } elseif ($imageUrl === null) {
+                    delete_uploaded_product_image($backImageUrl);
                     $flashError = 'Please upload a picture of the product.';
                 } else {
                     $stmt = $pdo->prepare(
@@ -317,15 +348,19 @@ try {
                         : null;
 
                     if ($uploadError !== null) {
+                        delete_uploaded_product_image($newFront);
+                        delete_uploaded_product_image($newBack);
                         $flashError = $uploadError;
                     } else {
-                        $finalFront = $newFront !== null ? $newFront : (string)($curProd['image_url'] ?? '');
+                        $oldFront = (string)($curProd['image_url'] ?? '');
+                        $oldBack  = (string)($curProd['back_image_url'] ?? '');
+                        $finalFront = $newFront !== null ? $newFront : $oldFront;
                         if ($newBack !== null) {
                             $finalBack = $newBack;
                         } elseif ($removeBack) {
                             $finalBack = '';
                         } else {
-                            $finalBack = (string)($curProd['back_image_url'] ?? '');
+                            $finalBack = $oldBack;
                         }
 
                         $minPrice = min(array_column($variants, 'price'));
@@ -355,6 +390,13 @@ try {
                             ':id'             => $productId,
                         ]);
 
+                        if ($newFront !== null && $oldFront !== '' && $oldFront !== $finalFront) {
+                            delete_uploaded_product_image($oldFront);
+                        }
+                        if (($newBack !== null || $removeBack) && $oldBack !== '' && $oldBack !== $finalBack) {
+                            delete_uploaded_product_image($oldBack);
+                        }
+
                         $flashSuccess = 'Updated "' . $name . '" (' . $sku . ') on the live storefront.';
                         $totalStock = array_sum(array_column($variants, 'stock'));
                         $recordAudit(
@@ -367,67 +409,18 @@ try {
                     }
                 }
             }
-        } elseif ($action === 'update_variants') {
-            $productId = (int)($_POST['product_id'] ?? 0);
-            $rawPrices = is_array($_POST['size_price'] ?? null) ? $_POST['size_price'] : [];
-            $rawStocks = is_array($_POST['size_stock'] ?? null) ? $_POST['size_stock'] : [];
-            $variants  = [];
-            $variantErr = '';
-
-            foreach (['S', 'M', 'L', 'XL'] as $sz) {
-                $szPrice = isset($rawPrices[$sz]) && is_numeric($rawPrices[$sz]) ? round((float)$rawPrices[$sz], 2) : 0.0;
-                $szStock = isset($rawStocks[$sz]) && is_numeric($rawStocks[$sz]) ? (int)$rawStocks[$sz] : -1;
-                if ($szPrice <= 0 || $szPrice > 999999) {
-                    $variantErr = 'Please enter a valid price (₱) for size ' . $sz . '.';
-                    break;
-                }
-                if ($szStock < 0 || $szStock > 99999) {
-                    $variantErr = 'Please enter a valid stock count (0 or more) for size ' . $sz . '.';
-                    break;
-                }
-                $variants[$sz] = ['price' => $szPrice, 'stock' => $szStock];
-            }
-
-            if ($productId <= 0) {
-                $flashError = 'Invalid product selected.';
-            } elseif ($variantErr !== '') {
-                $flashError = $variantErr;
-            } else {
-                $minPrice = min(array_column($variants, 'price'));
-                $pInfoStmt = $pdo->prepare('SELECT sku, name FROM products WHERE id = :id LIMIT 1');
-                $pInfoStmt->execute([':id' => $productId]);
-                $pInfo = $pInfoStmt->fetch();
-                $upd = $pdo->prepare('UPDATE products SET price = :price, variants_json = :variants WHERE id = :id');
-                $upd->execute([
-                    ':price'    => number_format($minPrice, 2, '.', ''),
-                    ':variants' => json_encode($variants),
-                    ':id'       => $productId,
-                ]);
-                $flashSuccess = 'Updated per-size pricing and stock.';
-                $pSku  = (string)($pInfo['sku'] ?? ('#' . $productId));
-                $pName = (string)($pInfo['name'] ?? 'Product');
-                $stockSummary = [];
-                foreach (['S', 'M', 'L', 'XL'] as $sz) {
-                    $stockSummary[] = $sz . ': ₱' . number_format((float)$variants[$sz]['price'], 0) . ' (' . (int)$variants[$sz]['stock'] . ')';
-                }
-                $recordAudit(
-                    'products',
-                    'Updated Stock & Pricing',
-                    'product',
-                    $pSku,
-                    sprintf('Updated variants for "%s" (%s): %s.', $pName, $pSku, implode(', ', $stockSummary))
-                );
-            }
         } elseif ($action === 'delete_product') {
             $productId = (int)($_POST['product_id'] ?? 0);
             if ($productId > 0) {
-                $pInfoStmt = $pdo->prepare('SELECT sku, name FROM products WHERE id = :id LIMIT 1');
+                $pInfoStmt = $pdo->prepare('SELECT sku, name, image_url, back_image_url FROM products WHERE id = :id LIMIT 1');
                 $pInfoStmt->execute([':id' => $productId]);
                 $pInfo = $pInfoStmt->fetch();
                 $del = $pdo->prepare('DELETE FROM products WHERE id = :id');
                 $del->execute([':id' => $productId]);
-                $flashSuccess = 'Product removed from the catalog.';
-                if ($pInfo) {
+                if ($del->rowCount() > 0 && $pInfo) {
+                    delete_uploaded_product_image((string)($pInfo['image_url'] ?? ''));
+                    delete_uploaded_product_image((string)($pInfo['back_image_url'] ?? ''));
+                    $flashSuccess = 'Product removed from the catalog.';
                     $recordAudit(
                         'products',
                         'Deleted Product',
@@ -435,6 +428,8 @@ try {
                         (string)$pInfo['sku'],
                         sprintf('Removed "%s" (%s) from the live storefront catalog.', (string)$pInfo['name'], (string)$pInfo['sku'])
                     );
+                } else {
+                    $flashError = 'Product was not found or already removed.';
                 }
             }
         } elseif ($action === 'add_voucher') {
@@ -793,7 +788,6 @@ try {
             'reject_manager'           => '#applications',
             'add_product'              => '#products',
             'update_product'           => '#products',
-            'update_variants'          => '#products',
             'delete_product'           => '#products',
             'update_shipping_settings' => '#vouchers',
             'add_voucher'              => '#vouchers',
@@ -821,7 +815,7 @@ try {
             COUNT(*) AS total_orders,
             COALESCE(SUM(CASE WHEN archived_at IS NULL THEN 1 ELSE 0 END), 0) AS active_count,
             COALESCE(SUM(CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS archived_count,
-            COALESCE(SUM(CASE WHEN COALESCE(order_status, "") <> "rejected" THEN total_amount ELSE 0 END), 0) AS total_revenue,
+            COALESCE(SUM(CASE WHEN order_status IN ("confirmed", "shipped", "delivered") THEN total_amount ELSE 0 END), 0) AS total_revenue,
             COALESCE(SUM(CASE WHEN payment_method = "COD" THEN 1 ELSE 0 END), 0) AS cod_count,
             COALESCE(SUM(CASE WHEN payment_method <> "COD" THEN 1 ELSE 0 END), 0) AS online_count,
             COALESCE(MAX(id), 0) AS latest_order_id
@@ -888,15 +882,8 @@ try {
         $productNameBySku[(string)$prodRow['sku']] = (string)$prodRow['name'];
     }
 
-    // Load customer product reviews & rating summaries (non-fatal if table not yet created)
+    // Load customer product reviews & rating summaries (paginated, non-fatal if table not yet created)
     try {
-        $reviews = $pdo->query(
-            'SELECT id, tracking_id, product_sku, customer_name, rating, COALESCE(comment, "") AS comment, created_at
-             FROM product_reviews
-             ORDER BY created_at DESC, id DESC
-             LIMIT 100'
-        )->fetchAll();
-
         $revAgg = $pdo->query(
             'SELECT product_sku, COUNT(*) AS cnt, ROUND(AVG(rating), 1) AS avg_rating
              FROM product_reviews
@@ -915,6 +902,21 @@ try {
         if ($reviewCount > 0) {
             $avgStoreRating = round($totalRatingSum / $reviewCount, 1);
         }
+
+        $reviewsTotalPages = max(1, (int)ceil($reviewCount / $reviewsPerPage));
+        $reviewsPage       = max(1, min($reviewsTotalPages, (int)($_GET['reviews_page'] ?? 1)));
+        $reviewsOffset     = ($reviewsPage - 1) * $reviewsPerPage;
+
+        $revListStmt = $pdo->prepare(
+            'SELECT id, tracking_id, product_sku, customer_name, rating, COALESCE(comment, "") AS comment, created_at
+             FROM product_reviews
+             ORDER BY created_at DESC, id DESC
+             LIMIT :lim OFFSET :off'
+        );
+        $revListStmt->bindValue(':lim', $reviewsPerPage, PDO::PARAM_INT);
+        $revListStmt->bindValue(':off', $reviewsOffset, PDO::PARAM_INT);
+        $revListStmt->execute();
+        $reviews = $revListStmt->fetchAll();
     } catch (Throwable $revErr) {
         // Ignore if product_reviews table does not exist yet
     }
@@ -1070,22 +1072,24 @@ if ($adminInitials === '') {
 
             <div class="admin-account-divider" role="separator"></div>
 
-            <a
-              href="admin-logout.php"
-              class="admin-account-item admin-account-item-danger"
-              role="menuitem"
+            <form
+              method="POST"
+              action="admin-logout.php"
               data-confirm-title="Log Out?"
               data-confirm="Are you sure you want to log out of the Manager Dashboard?"
               data-confirm-ok="Log Out"
               data-confirm-variant="danger"
             >
-              <svg class="admin-account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-                <polyline points="16 17 21 12 16 7"></polyline>
-                <line x1="21" y1="12" x2="9" y2="12"></line>
-              </svg>
-              <span>Log Out</span>
-            </a>
+              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+              <button type="submit" class="admin-account-item admin-account-item-danger" role="menuitem" style="width:100%;background:none;border:0;text-align:left;cursor:pointer;">
+                <svg class="admin-account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                  <polyline points="16 17 21 12 16 7"></polyline>
+                  <line x1="21" y1="12" x2="9" y2="12"></line>
+                </svg>
+                <span>Log Out</span>
+              </button>
+            </form>
           </div>
         </div>
       </div>
@@ -2012,7 +2016,7 @@ if ($adminInitials === '') {
                           <?php if ($isMainManager && $ordStatus === 'rejected'): ?>
                             <button type="button" class="btn-danger-link" data-order-action="delete_order" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-order-status="<?= h($ordStatus) ?>">Delete</button>
                           <?php endif; ?>
-                        <?php elseif ($ordStatus === 'pending_verification'): ?>
+                        <?php elseif (in_array($ordStatus, ['pending_verification', 'pending_payment'], true)): ?>
                           <button type="button" class="btn-approve" data-order-action="update_order_status" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-new-status="confirmed">Accept Payment</button>
                           <button type="button" class="btn-reject" data-order-action="update_order_status" data-order-id="<?= (int)$o['id'] ?>" data-tracking-id="<?= h((string)$o['tracking_id']) ?>" data-new-status="rejected" data-reject-mode="reject">Reject</button>
                         <?php elseif ($ordStatus === 'confirmed'): ?>
@@ -2033,7 +2037,7 @@ if ($adminInitials === '') {
             </table>
           </div>
 
-          <nav class="audit-pagination orders-pagination" id="ordersPagination" aria-label="Customer orders pagination"<?= $ordersViewTotal === 0 ? ' hidden' : '' ?>>
+          <nav class="audit-pagination orders-pagination" id="ordersPagination" aria-label="Customer orders pagination"<?= $ordersViewTotal <= 10 ? ' hidden' : '' ?>>
             <div class="audit-pagination-meta">
               <span class="audit-page-info" id="ordersPageInfo">
                 Showing <strong><?= $ordersRangeStart ?>&ndash;<?= $ordersRangeEnd ?></strong> of <strong><?= number_format($ordersViewTotal) ?></strong> order<?= $ordersViewTotal === 1 ? '' : 's' ?>
@@ -2173,6 +2177,21 @@ if ($adminInitials === '') {
                 </tbody>
               </table>
             </div>
+            <?php if ($reviewsTotalPages > 1): ?>
+              <nav class="audit-pagination" aria-label="Customer reviews pagination" style="margin-top:0.85rem;">
+                <span class="audit-page-info">
+                  Page <strong><?= $reviewsPage ?></strong> of <strong><?= $reviewsTotalPages ?></strong> (<?= number_format($reviewCount) ?> total reviews)
+                </span>
+                <div class="audit-pagination-controls">
+                  <?php if ($reviewsPage > 1): ?>
+                    <a class="audit-page-btn" href="admin.php?reviews_page=<?= $reviewsPage - 1 ?>#reviews">&larr; Prev</a>
+                  <?php endif; ?>
+                  <?php if ($reviewsPage < $reviewsTotalPages): ?>
+                    <a class="audit-page-btn" href="admin.php?reviews_page=<?= $reviewsPage + 1 ?>#reviews">Next &rarr;</a>
+                  <?php endif; ?>
+                </div>
+              </nav>
+            <?php endif; ?>
           <?php endif; ?>
         </div>
       </section>
@@ -2914,7 +2933,7 @@ if ($adminInitials === '') {
         function renderPagination(pg) {
           if (!ordersPagination || !ordersPageInfo || !ordersPaginationControls) return;
           const total = Number(pg.total_orders || 0);
-          if (total === 0) {
+          if (total <= 10) {
             ordersPagination.hidden = true;
             return;
           }
@@ -3303,8 +3322,19 @@ if ($adminInitials === '') {
       const receiptOpenFull = document.getElementById('adminReceiptOpenFull');
       const closeReceiptBtn = document.getElementById('closeAdminReceiptModal');
 
-      function openAdminReceipt(url, tracking, refNo, total) {
+      let receiptTriggerEl = null;
+
+      if (receiptImg) {
+        receiptImg.addEventListener('error', function () {
+          if (receiptMeta) {
+            receiptMeta.textContent = 'Could not load receipt image. The file may have been removed or is unavailable.';
+          }
+        });
+      }
+
+      function openAdminReceipt(url, tracking, refNo, total, triggerEl) {
         if (!receiptModal || !receiptImg) return;
+        receiptTriggerEl = triggerEl || document.activeElement;
         receiptImg.src = url;
         if (receiptMeta) {
           receiptMeta.textContent = tracking + ' · Ref: ' + refNo + ' · Total: ' + total;
@@ -3318,6 +3348,10 @@ if ($adminInitials === '') {
         if (!receiptModal || receiptModal.hidden) return;
         receiptModal.hidden = true;
         if (receiptImg) receiptImg.removeAttribute('src');
+        if (receiptTriggerEl && typeof receiptTriggerEl.focus === 'function') {
+          receiptTriggerEl.focus();
+          receiptTriggerEl = null;
+        }
       }
 
       document.addEventListener('click', function (e) {
@@ -3327,7 +3361,8 @@ if ($adminInitials === '') {
           btn.getAttribute('data-view-receipt') || '',
           btn.getAttribute('data-receipt-tracking') || '',
           btn.getAttribute('data-receipt-ref') || '—',
-          btn.getAttribute('data-receipt-total') || ''
+          btn.getAttribute('data-receipt-total') || '',
+          btn
         );
       });
 

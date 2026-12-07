@@ -15,6 +15,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Lint PHP files
+        run: |
+          if ! command -v php >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq php-cli
+          fi
+          find . -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
+
       - name: Compress product-trailer.mp4 under InfinityFree 10MB limit
         run: |
           FILE="assets/media/product-trailer.mp4"
@@ -50,6 +57,8 @@ jobs:
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          security: loose
           server-dir: /htdocs/
           exclude: |
             **/.git*
@@ -61,4 +70,5 @@ jobs:
             router.php
             database/**
             storage/logs/*.log
+            storage/receipts/**
 

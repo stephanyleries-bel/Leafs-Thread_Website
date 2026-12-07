@@ -404,50 +404,11 @@
   /* ---------- Enhance Sienna Menu UI (Language Dropdown + Dark Mode) ---------- */
   function enhanceSiennaMenu() {
     const menu = document.querySelector(".asw-menu");
-    if (!menu) return;
+    if (!menu) return false;
 
-    // 1. Upgrade Language Dropdown UI
     const select = menu.querySelector("select.asw-select");
-    if (select && !select.dataset.ltEnhanced) {
-      select.dataset.ltEnhanced = "1";
-      const langCard = select.closest(".asw-card") || select.parentElement;
-      if (langCard) {
-        langCard.classList.add("lt-asw-lang-card");
 
-        if (!langCard.querySelector(".lt-asw-lang-header")) {
-          const header = document.createElement("div");
-          header.className = "lt-asw-lang-header";
-          header.innerHTML =
-            '<span class="lt-asw-lang-icon" aria-hidden="true">' +
-              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
-                '<circle cx="12" cy="12" r="10"/>' +
-                '<line x1="2" y1="12" x2="22" y2="12"/>' +
-                '<path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>' +
-              '</svg>' +
-            '</span>' +
-            '<span class="asw-card-title lt-asw-lang-title">Language</span>';
-          select.parentElement.insertBefore(header, select);
-        }
-
-        if (!select.parentElement.classList.contains("lt-asw-select-wrap")) {
-          const wrap = document.createElement("div");
-          wrap.className = "lt-asw-select-wrap";
-          select.parentElement.insertBefore(wrap, select);
-          wrap.appendChild(select);
-
-          const chevron = document.createElement("span");
-          chevron.className = "lt-asw-select-chevron";
-          chevron.setAttribute("aria-hidden", "true");
-          chevron.innerHTML =
-            '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
-              '<polyline points="5 8 10 13 15 8"/>' +
-            '</svg>';
-          wrap.appendChild(chevron);
-        }
-      }
-    }
-
-    // 2. Inject Aesthetic Dark Mode Card right below Language Card
+    // Inject Aesthetic Dark Mode Card right below Language Card
     if (!menu.querySelector("#ltAswAppearanceCard")) {
       const langCard = select ? (select.closest(".asw-card") || select.parentElement) : null;
       const host = langCard ? langCard.parentElement : (menu.querySelector(".asw-menu-content") || menu);
@@ -493,19 +454,20 @@
         syncDarkModeUI();
       }
     }
+    return Boolean(menu.querySelector("#ltAswAppearanceCard"));
   }
 
   /* ---------- Init ---------- */
   function init() {
     syncFromSienna();
     applyDarkMode(readDarkMode(), false);
-    enhanceSiennaMenu();
+    const mounted = enhanceSiennaMenu();
 
-    // Watch for Sienna widget mounting / re-rendering its menu
-    if ("MutationObserver" in window && document.body) {
+    // Watch briefly for Sienna widget initial mount, then disconnect so we don't observe every storefront DOM mutation
+    if (!mounted && "MutationObserver" in window && document.body) {
       const observer = new MutationObserver(() => {
-        if (document.querySelector(".asw-menu") && !document.querySelector("#ltAswAppearanceCard")) {
-          enhanceSiennaMenu();
+        if (enhanceSiennaMenu()) {
+          observer.disconnect();
         }
       });
       observer.observe(document.body, { childList: true, subtree: true });

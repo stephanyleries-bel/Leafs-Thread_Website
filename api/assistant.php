@@ -12,10 +12,21 @@ header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+    header('Allow: POST');
     http_response_code(405);
     echo json_encode([
         'success' => false,
         'message' => 'Method not allowed. Use POST.',
+    ]);
+    exit;
+}
+
+$reqContentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
+if (!str_contains($reqContentType, 'application/json')) {
+    http_response_code(415);
+    echo json_encode([
+        'success' => false,
+        'message' => 'Content-Type must be application/json.',
     ]);
     exit;
 }
@@ -60,6 +71,34 @@ if ($pdo instanceof PDO) {
             'message' => 'Too many chat requests from your connection. Please wait a moment and try again.',
         ]);
         exit;
+    }
+} else {
+    // Fallback IP rate limit when DB is offline so cookie-less bots cannot bypass throttling
+    $ipHash  = hash('sha256', get_client_ip() ?: 'unknown');
+    $rlFile  = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'lt_chat_rl_' . $ipHash . '.json';
+    $fh      = @fopen($rlFile, 'c+');
+    if (is_resource($fh)) {
+        if (@flock($fh, LOCK_EX)) {
+            $rawHits = stream_get_contents($fh);
+            $hits    = is_string($rawHits) && $rawHits !== '' ? json_decode($rawHits, true) : [];
+            $hits    = is_array($hits) ? array_values(array_filter($hits, static fn($t): bool => is_int($t) && ($now - $t) < $windowSecs)) : [];
+            if (count($hits) >= $maxReqs) {
+                @flock($fh, LOCK_UN);
+                @fclose($fh);
+                http_response_code(429);
+                echo json_encode([
+                    'success' => false,
+                    'message' => 'Too many chat requests from your connection. Please wait a moment and try again.',
+                ]);
+                exit;
+            }
+            $hits[] = $now;
+            ftruncate($fh, 0);
+            rewind($fh);
+            fwrite($fh, json_encode($hits));
+            @flock($fh, LOCK_UN);
+        }
+        @fclose($fh);
     }
 }
 
@@ -106,10 +145,11 @@ if ($msgLen > 600) {
 // Check API key configuration
 $apiKey = trim(env('GEMINI_API_KEY', ''));
 if ($apiKey === '' || str_contains(strtolower($apiKey), 'your_api_key')) {
+    lt_log_warning('AI assistant unavailable: GEMINI_API_KEY not configured.');
     http_response_code(503);
     echo json_encode([
         'success' => false,
-        'message' => 'The Leafs & Thread AI Assistant is not configured yet. Please add GEMINI_API_KEY to your .env file.',
+        'message' => 'The Leafs & Thread AI Assistant is temporarily unavailable. Please try again later or email our support team.',
     ]);
     exit;
 }
@@ -122,14 +162,13 @@ if ($model === '' || !preg_match('/^[a-zA-Z0-9._-]+$/', $model)) {
 // Build live knowledge base (uses the DB connection opened above, gracefully falls back if offline)
 $systemInstruction = lt_build_chatbot_system_instruction($pdo);
 
-// Sanitize conversation history (keep last 10 messages)
-$contents   = [];
-$rawHistory = isset($payload['history']) && is_array($payload['history']) ? $payload['history'] : [];
-if (count($rawHistory) > 10) {
-    $rawHistory = array_slice($rawHistory, -10);
-}
+// Use server-side session history (never trust client-supplied model turns, preventing prompt injection)
+$contents       = [];
+$sessionHistory = isset($_SESSION['lt_chat_history']) && is_array($_SESSION['lt_chat_history'])
+    ? array_slice($_SESSION['lt_chat_history'], -10)
+    : [];
 
-foreach ($rawHistory as $turn) {
+foreach ($sessionHistory as $turn) {
     if (!is_array($turn)) {
         continue;
     }
@@ -138,11 +177,7 @@ foreach ($rawHistory as $turn) {
     if ($text === '') {
         continue;
     }
-    if (function_exists('mb_substr')) {
-        $text = mb_substr($text, 0, 1000, 'UTF-8');
-    } else {
-        $text = substr($text, 0, 1000);
-    }
+    $text = function_exists('mb_substr') ? mb_substr($text, 0, 1000, 'UTF-8') : substr($text, 0, 1000);
     $contents[] = [
         'role'  => $role,
         'parts' => [['text' => $text]],
@@ -267,7 +302,7 @@ if ($httpCode < 200 || $httpCode >= 300) {
     lt_log_error('Gemini API error: ' . $apiErrMsg, ['service' => 'gemini', 'http_code' => $httpCode]);
 
     if ($httpCode === 401 || $httpCode === 403) {
-        $userMsg = 'The AI assistant API key appears invalid or unauthorized. Please check GEMINI_API_KEY in .env.';
+        $userMsg = 'The AI assistant is temporarily unavailable. Please try again later.';
     } elseif ($httpCode === 429) {
         $userMsg = 'The AI assistant is currently busy (rate limit reached). Please wait a moment and try again.';
     } else {
@@ -296,6 +331,11 @@ $reply = trim(implode("\n", $replyParts));
 if ($reply === '') {
     $reply = 'Sorry, I can only assist you with Leafs & Thread information — such as our sustainable katsa apparel, products, sizing, garment care, orders, shipping, and brand story. How can I help you with Leafs & Thread today?';
 }
+
+// Persist verified user + model turn in server-side session (capped at 10 turns)
+$sessionHistory[] = ['role' => 'user', 'text' => $message];
+$sessionHistory[] = ['role' => 'model', 'text' => function_exists('mb_substr') ? mb_substr($reply, 0, 1000, 'UTF-8') : substr($reply, 0, 1000)];
+$_SESSION['lt_chat_history'] = array_slice($sessionHistory, -10);
 
 echo json_encode([
     'success' => true,

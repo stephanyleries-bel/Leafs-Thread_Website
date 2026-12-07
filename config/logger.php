@@ -73,7 +73,7 @@ function lt_log_current_file(): string
 function lt_log_ensure_dir(): ?string
 {
     $dir = lt_log_dir();
-    if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+    if (!is_dir($dir) && !@mkdir($dir, 0750, true) && !is_dir($dir)) {
         return null;
     }
     return $dir;
@@ -270,6 +270,7 @@ function lt_register_error_handlers(): void
     }
     $registered = true;
 
+    @ini_set('zend.exception_ignore_args', '1');
     if (lt_log_ensure_dir() !== null) {
         @ini_set('error_log', lt_log_current_file());
     }
@@ -320,7 +321,8 @@ function lt_register_error_handlers(): void
         $debug = in_array(strtolower(trim(lt_log_env('APP_DEBUG', 'false'))), ['1', 'true', 'yes', 'on'], true);
         $uri   = (string)($_SERVER['REQUEST_URI'] ?? '');
         $accept = (string)($_SERVER['HTTP_ACCEPT'] ?? '');
-        $isJson = str_contains($uri, '/api/') || str_contains($accept, 'application/json');
+        $uriPath = (string)(parse_url($uri, PHP_URL_PATH) ?? '');
+        $isJson  = str_contains($uriPath, '/api/') || str_ends_with($uriPath, '-api.php') || str_contains($accept, 'application/json');
 
         if (!headers_sent()) {
             http_response_code(500);

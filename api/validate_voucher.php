@@ -61,7 +61,9 @@ try {
         ]);
     }
 
-    $eval = evaluate_voucher($pdo, $code, $subtotal, $shipping, $customerEmail, $customerMobile, null, $expectedScope);
+    // Omit customer email/mobile during unauthenticated pre-validation so callers cannot probe
+    // prior order history; per_customer_once is enforced atomically in place_order.php.
+    $eval = evaluate_voucher($pdo, $code, $subtotal, $shipping, '', '', null, $expectedScope);
 
     if (!$eval['valid']) {
         voucher_respond(422, [

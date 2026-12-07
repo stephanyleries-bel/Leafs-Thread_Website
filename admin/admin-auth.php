@@ -119,6 +119,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             ':email'    => $oldEmail,
                             ':otp_hash' => $otpHash,
                         ]);
+                        $newResetId = (int)$pdo->lastInsertId();
 
                         $mailRes = lt_send_manager_reset_otp_email(
                             (string)$admin['email'],
@@ -128,6 +129,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         );
 
                         if (empty($mailRes['ok'])) {
+                            $pdo->prepare('UPDATE admin_password_resets SET used_at = NOW() WHERE id = :id')
+                                ->execute([':id' => $newResetId]);
                             $sendFailed = true;
                         } else {
                             log_audit_event($pdo, [
@@ -167,32 +170,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif ($password !== $confirm) {
                     $error = 'Passwords do not match.';
                 } else {
+                    $pdo->beginTransaction();
                     $selReset = $pdo->prepare(
                         'SELECT id, admin_id, otp_hash, attempts
                          FROM admin_password_resets
                          WHERE email = :email AND used_at IS NULL AND expires_at > NOW()
                          ORDER BY id DESC
-                         LIMIT 1'
+                         LIMIT 1
+                         FOR UPDATE'
                     );
                     $selReset->execute([':email' => $oldEmail]);
                     $resetRow = $selReset->fetch();
 
                     if (!$resetRow || (int)$resetRow['attempts'] >= 5) {
+                        $pdo->rollBack();
                         $error = 'That verification code is invalid or has expired. Please request a new code.';
                     } elseif (!password_verify($otpInput, (string)$resetRow['otp_hash'])) {
                         $newAttempts = (int)$resetRow['attempts'] + 1;
-                        if ($newAttempts >= 5) {
-                            $lockStmt = $pdo->prepare('UPDATE admin_password_resets SET attempts = :a, used_at = NOW() WHERE id = :id');
-                            $lockStmt->execute([':a' => $newAttempts, ':id' => (int)$resetRow['id']]);
-                            $error = 'Too many incorrect code attempts. Please request a new verification code.';
-                        } else {
-                            $bumpStmt = $pdo->prepare('UPDATE admin_password_resets SET attempts = :a WHERE id = :id');
-                            $bumpStmt->execute([':a' => $newAttempts, ':id' => (int)$resetRow['id']]);
-                            $error = 'Incorrect verification code. Please check the 6-digit code from your email.';
-                        }
+                        $updAtt = $pdo->prepare(
+                            'UPDATE admin_password_resets
+                             SET attempts = attempts + 1,
+                                 used_at = CASE WHEN attempts + 1 >= 5 THEN NOW() ELSE used_at END
+                             WHERE id = :id'
+                        );
+                        $updAtt->execute([':id' => (int)$resetRow['id']]);
+                        $pdo->commit();
+                        $error = $newAttempts >= 5
+                            ? 'Too many incorrect code attempts. Please request a new verification code.'
+                            : 'Incorrect verification code. Please check the 6-digit code from your email.';
                     } else {
                         $newHash = password_hash($password, PASSWORD_DEFAULT);
-                        $updPw = $pdo->prepare('UPDATE admins SET password_hash = :hash WHERE id = :id AND status = "approved"');
+                        $updPw = $pdo->prepare(
+                            'UPDATE admins
+                             SET password_hash = :hash,
+                                 session_version = session_version + 1
+                             WHERE id = :id AND status = "approved"'
+                        );
                         $updPw->execute([
                             ':hash' => $newHash,
                             ':id'   => (int)$resetRow['admin_id'],
@@ -200,6 +213,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                         $markUsed = $pdo->prepare('UPDATE admin_password_resets SET used_at = NOW() WHERE email = :email AND used_at IS NULL');
                         $markUsed->execute([':email' => $oldEmail]);
+                        $pdo->commit();
 
                         $admStmt = $pdo->prepare('SELECT id, full_name, email, role FROM admins WHERE id = :id LIMIT 1');
                         $admStmt->execute([':id' => (int)$resetRow['admin_id']]);
@@ -222,10 +236,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
             } elseif ($mode === 'verify_signup') {
-                if (!empty($_SESSION['signup_otp_email'])) {
-                    $oldEmail = strtolower(trim((string)$_SESSION['signup_otp_email']));
+                $sessionSignupEmail = strtolower(trim((string)($_SESSION['signup_otp_email'] ?? '')));
+                if ($sessionSignupEmail !== '') {
+                    $oldEmail = $sessionSignupEmail;
                 }
                 if ($action === 'resend_signup_otp') {
+                    // Require an active signup session for resending to prevent unauthenticated email probing
+                    $oldEmail = $sessionSignupEmail;
                     $rlResendIp    = check_rate_limit($pdo, 'admin_signup_resend_ip', 5, 900);
                     $rlResendEmail = $oldEmail !== '' ? check_rate_limit($pdo, 'admin_signup_resend_email', 3, 900, $oldEmail) : ['allowed' => true, 'retry_after' => 0];
 
@@ -318,31 +335,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     } elseif (strlen($otpInput) !== 6) {
                         $error = 'Please enter the 6-digit verification code sent to your email.';
                     } else {
+                        $pdo->beginTransaction();
                         $selVer = $pdo->prepare(
                             'SELECT id, full_name, email, password_hash, otp_hash, attempts
                              FROM admin_signup_verifications
                              WHERE email = :email AND used_at IS NULL AND expires_at > NOW()
                              ORDER BY id DESC
-                             LIMIT 1'
+                             LIMIT 1
+                             FOR UPDATE'
                         );
                         $selVer->execute([':email' => $oldEmail]);
                         $verRow = $selVer->fetch();
 
                         if (!$verRow || (int)$verRow['attempts'] >= 5) {
+                            $pdo->rollBack();
                             $error = 'That verification code is invalid or has expired. Please request a new code or apply again.';
                         } elseif (!password_verify($otpInput, (string)$verRow['otp_hash'])) {
                             $newAttempts = (int)$verRow['attempts'] + 1;
-                            if ($newAttempts >= 5) {
-                                $pdo->prepare('UPDATE admin_signup_verifications SET attempts = :a, used_at = NOW() WHERE id = :id')
-                                    ->execute([':a' => $newAttempts, ':id' => (int)$verRow['id']]);
-                                $error = 'Too many incorrect code attempts. Please request a new verification code.';
-                            } else {
-                                $pdo->prepare('UPDATE admin_signup_verifications SET attempts = :a WHERE id = :id')
-                                    ->execute([':a' => $newAttempts, ':id' => (int)$verRow['id']]);
-                                $error = 'Incorrect verification code. Please check the 6-digit code from your email.';
-                            }
+                            $pdo->prepare(
+                                'UPDATE admin_signup_verifications
+                                 SET attempts = attempts + 1,
+                                     used_at = CASE WHEN attempts + 1 >= 5 THEN NOW() ELSE used_at END
+                                 WHERE id = :id'
+                            )->execute([':id' => (int)$verRow['id']]);
+                            $pdo->commit();
+                            $error = $newAttempts >= 5
+                                ? 'Too many incorrect code attempts. Please request a new verification code.'
+                                : 'Incorrect verification code. Please check the 6-digit code from your email.';
                         } else {
-                            $pdo->beginTransaction();
                             $chkDup = $pdo->prepare('SELECT id, status FROM admins WHERE email = :email LIMIT 1 FOR UPDATE');
                             $chkDup->execute([':email' => $oldEmail]);
                             $existingAdm = $chkDup->fetch();
@@ -475,7 +495,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $error = 'Please enter your email address and password.';
                 } else {
                     $stmt = $pdo->prepare(
-                        'SELECT id, full_name, email, password_hash, role, status
+                        'SELECT id, full_name, email, password_hash, role, status, session_version
                          FROM admins
                          WHERE email = :email
                          LIMIT 1'
@@ -524,11 +544,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $error = 'Your manager application was declined by the Main Manager.';
                     } else {
                         session_regenerate_id(true);
-                        $_SESSION['admin_id']    = (int)$admin['id'];
-                        $_SESSION['admin_name']  = (string)$admin['full_name'];
-                        $_SESSION['admin_email'] = (string)$admin['email'];
-                        $_SESSION['admin_role']  = (string)$admin['role'];
-                        $_SESSION['csrf_token']  = bin2hex(random_bytes(32));
+                        $_SESSION['admin_id']              = (int)$admin['id'];
+                        $_SESSION['admin_name']            = (string)$admin['full_name'];
+                        $_SESSION['admin_email']           = (string)$admin['email'];
+                        $_SESSION['admin_role']            = (string)$admin['role'];
+                        $_SESSION['admin_session_version'] = (int)($admin['session_version'] ?? 1);
+                        $_SESSION['csrf_token']            = bin2hex(random_bytes(32));
 
                         log_audit_event($pdo, [
                             'actor_id'    => (int)$admin['id'],
@@ -646,10 +667,10 @@ function h(string $value): string
           $isLoginFlow  = in_array($mode, ['login', 'forgot', 'reset'], true);
           $isSignupFlow = in_array($mode, ['signup', 'verify_signup'], true);
         ?>
-        <div class="auth-tabs" role="tablist" aria-label="Manager authentication">
-          <a href="admin-auth.php?mode=login" class="auth-tab<?= $isLoginFlow ? ' active' : '' ?>" role="tab" aria-selected="<?= $isLoginFlow ? 'true' : 'false' ?>">Log In</a>
-          <a href="admin-auth.php?mode=signup" class="auth-tab<?= $isSignupFlow ? ' active' : '' ?>" role="tab" aria-selected="<?= $isSignupFlow ? 'true' : 'false' ?>">Apply / Sign Up</a>
-        </div>
+        <nav class="auth-tabs" aria-label="Manager authentication">
+          <a href="admin-auth.php?mode=login" class="auth-tab<?= $isLoginFlow ? ' active' : '' ?>"<?= $isLoginFlow ? ' aria-current="page"' : '' ?>>Log In</a>
+          <a href="admin-auth.php?mode=signup" class="auth-tab<?= $isSignupFlow ? ' active' : '' ?>"<?= $isSignupFlow ? ' aria-current="page"' : '' ?>>Apply / Sign Up</a>
+        </nav>
 
         <?php if ($notice !== ''): ?>
           <div class="alert alert-success" role="status"><?= h($notice) ?></div>

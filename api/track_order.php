@@ -76,7 +76,7 @@ function mask_mobile(string $mobile): string
     if (strlen($digits) < 7) {
         return '••••';
     }
-    return substr($digits, 0, 4) . ' •••• ' . substr($digits, -3);
+    return substr($digits, 0, 2) . '•••••••' . substr($digits, -2);
 }
 
 function mask_email(string $email): string

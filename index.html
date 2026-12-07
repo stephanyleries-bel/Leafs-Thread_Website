@@ -9,6 +9,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Leafs &amp; Thread">
   <meta name="description" content="Leafs &amp; Thread — Welcome portal. Continue as a Customer for guest shopping or sign in as a Manager.">
+  <meta property="og:title" content="Leafs &amp; Thread | Sustainable Upcycled Apparel">
+  <meta property="og:description" content="Shop our sustainable KATSA &amp; Essentials collection handcrafted from upcycled Philippine flour-sack textiles.">
+  <meta property="og:type" content="website">
   <title>Leafs &amp; Thread | Welcome Portal</title>
 
   <link rel="icon" type="image/png" href="assets/logo.png">
@@ -19,9 +22,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,500;1,600;1,700&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Roboto:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="assets/css/style.css?v=20261204">
+  <link rel="stylesheet" href="assets/css/style.css?v=20261207">
 </head>
 <body class="portal-page">
+  <a href="#mainContent" class="skip-link">Skip to main content</a>
 
   <header class="portal-topbar">
     <div class="container portal-topbar-inner">
@@ -36,7 +40,7 @@
     </div>
   </header>
 
-  <main class="portal-main">
+  <main class="portal-main" id="mainContent">
     <div class="container">
       <section class="portal-hero">
         <p class="eyebrow">Welcome to Leafs &amp; Thread</p>
@@ -59,12 +63,12 @@
             <span class="eco-tag">Guest Shopping · No Account Needed</span>
             <h2>I’m a <em>Customer</em></h2>
             <p>
-              Browse handcrafted garments from upcycled katsa textiles and organic linen, freely add items to your cart, and check out via COD or GCash.
+              Browse handcrafted garments from upcycled katsa textiles and organic linen, freely add items to your cart, and check out via PayMongo, Online Payment (QR), or Cash on Delivery.
             </p>
             <ul class="role-perks">
               <li>Instant access — no login required</li>
               <li>Pick sizes &amp; manage your cart freely</li>
-              <li>Cash on Delivery &amp; GCash QR checkout</li>
+              <li>PayMongo, InstaPay / QR Ph &amp; COD checkout</li>
             </ul>
             <div class="role-actions">
               <a href="pages/shop.html" class="btn btn-primary btn-block">
@@ -116,7 +120,7 @@
     document.getElementById("portalYear").textContent = new Date().getFullYear();
   </script>
   <script src="assets/js/assistant.js" data-api-url="api/assistant.php" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility@2.2.333/dist/sienna-accessibility.umd.js" integrity="sha384-0KH2WYpIKGviyNd2L73jN0B5O/d6vMdncUyRe/ZuE1f9wLaExDOAJE6OH5TQRtOQ" crossorigin="anonymous" defer></script>
   <script src="assets/js/sienna-enhancements.js" defer></script>
 </body>
 </html>

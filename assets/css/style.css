@@ -7,13 +7,17 @@
   --bg-canvas: #F4F1EA;      /* Natural Flax */
   --primary-green: #4B5320;  /* Dark Moss Green */
   --surface-linen: #EADEC9;  /* Warm Linen */
-  --accent-ochre: #D4A373;   /* Warm Ochre */
+  --accent-ochre: #D4A373;   /* Warm Ochre (decorative / dark bg) */
+  --accent-ochre-text: #8C5A2B; /* Accessible Ochre (WCAG AA ~5.0:1 on #F4F1EA) */
   --text-dark: #1E1E1E;      /* Dark Charcoal */
+  --text-main: var(--text-dark);
+  --bg-soft: var(--surface-linen);
 
   --green-hover: #3A4118;
   --text-muted: #5A5A4E;
   --border-soft: rgba(75, 83, 32, 0.18);
   --error: #A33A2A;
+  --danger: var(--error);
 
   --font-heading: "Cormorant Garamond", Georgia, serif;
   --font-ui: "Roboto", system-ui, -apple-system, sans-serif;
@@ -115,8 +119,29 @@ button {
   display: none !important;
 }
 
+.skip-link {
+  position: absolute;
+  top: -100px;
+  left: 1rem;
+  z-index: 9999;
+  padding: 0.65rem 1.1rem;
+  border-radius: var(--radius-pill);
+  background: var(--primary-green);
+  color: #F4F1EA;
+  font-family: var(--font-ui);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--shadow-md);
+  transition: top 0.15s ease;
+}
+
+.skip-link:focus {
+  top: 0.85rem;
+}
+
 :focus-visible {
-  outline: 2px solid var(--accent-ochre);
+  outline: 2px solid var(--accent-ochre-text);
   outline-offset: 3px;
 }
 
@@ -132,7 +157,11 @@ h1, h2, h3 {
 h1 em, h2 em, h3 em {
   font-style: italic;
   font-weight: 500;
-  color: var(--accent-ochre);
+  color: var(--accent-ochre-text);
+}
+
+html.lt-dark-mode {
+  --accent-ochre-text: #E2B686;
 }
 
 .container {
@@ -281,12 +310,12 @@ h1 em, h2 em, h3 em {
   font-size: 0.62rem;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--accent-ochre);
+  color: var(--accent-ochre-text);
   margin-top: 2px;
 }
 
 .brand-text em {
-  color: var(--accent-ochre);
+  color: var(--accent-ochre-text);
   font-weight: 400;
 }
 
@@ -6880,38 +6909,10 @@ html.lt-dark-mode .voucher-opt-detail {
 /* =========================================================
    Sienna Menu UI Upgrades: Dark Mode Card (Language Card Hidden)
    ========================================================= */
-body .asw-menu .lt-asw-lang-card,
 body .asw-menu .asw-card:has(select.asw-select) {
   display: none !important;
 }
 
-body .asw-menu .lt-asw-lang-header {
-  display: flex !important;
-  align-items: center !important;
-  gap: 0.45rem !important;
-  margin-bottom: 0.55rem !important;
-}
-
-body .asw-menu .lt-asw-lang-icon {
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  width: 24px !important;
-  height: 24px !important;
-  border-radius: 7px !important;
-  background: var(--surface-linen) !important;
-  color: var(--primary-green) !important;
-  flex-shrink: 0 !important;
-}
-
-body .asw-menu .lt-asw-lang-icon svg {
-  width: 14px !important;
-  height: 14px !important;
-  fill: none !important;
-  stroke: var(--primary-green) !important;
-}
-
-body .asw-menu .lt-asw-lang-title,
 body .asw-menu .lt-asw-appearance-title {
   margin: 0 !important;
   padding: 0 !important;
@@ -6921,65 +6922,6 @@ body .asw-menu .lt-asw-appearance-title {
   letter-spacing: 0.1em !important;
   text-transform: uppercase !important;
   color: var(--primary-green) !important;
-}
-
-.lt-asw-select-wrap {
-  position: relative;
-  width: 100%;
-}
-
-body .asw-menu .lt-asw-select-wrap select.asw-select {
-  appearance: none !important;
-  -webkit-appearance: none !important;
-  -moz-appearance: none !important;
-  width: 100% !important;
-  min-height: 44px !important;
-  padding: 0.62rem 2.5rem 0.62rem 0.95rem !important;
-  margin: 0 !important;
-  border-radius: 12px !important;
-  border: 1.5px solid var(--border-soft) !important;
-  background-color: #FAF7F0 !important;
-  background-image: none !important;
-  color: var(--text-dark) !important;
-  font-family: var(--font-ui) !important;
-  font-size: 0.88rem !important;
-  font-weight: 500 !important;
-  line-height: 1.3 !important;
-  cursor: pointer !important;
-  transition: border-color 0.2s var(--ease), background-color 0.2s var(--ease), box-shadow 0.2s var(--ease) !important;
-}
-
-body .asw-menu .lt-asw-select-wrap select.asw-select:hover {
-  border-color: var(--primary-green) !important;
-  background-color: #FFFFFF !important;
-}
-
-body .asw-menu .lt-asw-select-wrap select.asw-select:focus {
-  outline: none !important;
-  border-color: var(--primary-green) !important;
-  background-color: #FFFFFF !important;
-  box-shadow: 0 0 0 3px rgba(75, 83, 32, 0.14) !important;
-}
-
-.lt-asw-select-chevron {
-  position: absolute;
-  right: 0.85rem;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 18px;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--primary-green);
-  pointer-events: none;
-}
-
-.lt-asw-select-chevron svg {
-  width: 16px;
-  height: 16px;
-  fill: none !important;
-  stroke: var(--primary-green) !important;
 }
 
 /* Appearance / Dark Mode Card inside Sienna Menu */
@@ -7678,7 +7620,6 @@ html.lt-dark-mode body .asw-card {
   border-color: var(--border-soft) !important;
 }
 
-html.lt-dark-mode body .asw-menu .lt-asw-select-wrap select.asw-select,
 html.lt-dark-mode body .asw-adjust-font,
 html.lt-dark-mode body .asw-btn,
 html.lt-dark-mode body .asw-profile-btn,
@@ -7688,8 +7629,6 @@ html.lt-dark-mode body .asw-menu .lt-asw-dark-btn {
   color: var(--text-dark) !important;
 }
 
-html.lt-dark-mode body .asw-menu .lt-asw-select-wrap select.asw-select:hover,
-html.lt-dark-mode body .asw-menu .lt-asw-select-wrap select.asw-select:focus,
 html.lt-dark-mode body .asw-menu .lt-asw-dark-btn:hover {
   background: #2B3125 !important;
   border-color: var(--primary-green) !important;
@@ -7728,7 +7667,6 @@ html.lt-dark-mode body .asw-profile-toggle {
 }
 
 html.lt-dark-mode body .asw-menu .lt-asw-dark-icon,
-html.lt-dark-mode body .asw-menu .lt-asw-lang-icon,
 html.lt-dark-mode body .asw-profile-icon {
   background: linear-gradient(135deg, #2B3224 0%, #1F241A 100%) !important;
   border-color: rgba(169, 186, 110, 0.22) !important;
@@ -8815,22 +8753,22 @@ html.lt-dark-mode .sg-svg-pill {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.75rem;
   flex-wrap: wrap;
-  margin-top: 1.25rem;
-  padding-top: 1.1rem;
+  margin-top: 1rem;
+  padding-top: 0.9rem;
   border-top: 1px solid var(--border-soft);
 }
 
 .audit-pagination-meta {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: 0.75rem;
   flex-wrap: wrap;
 }
 
 .audit-page-info {
-  font-size: 0.86rem;
+  font-size: 0.8rem;
   color: var(--text-muted);
 }
 
@@ -8841,48 +8779,50 @@ html.lt-dark-mode .sg-svg-pill {
 .audit-per-page-form {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  font-size: 0.84rem;
+  gap: 0.4rem;
+  font-size: 0.78rem;
   color: var(--text-muted);
 }
 
 .audit-per-page-form select {
-  height: 34px;
-  padding: 0 1.85rem 0 0.65rem;
+  height: 28px;
+  min-height: 0;
+  padding: 0 1.55rem 0 0.55rem;
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: 7px;
   background-color: #FFFFFF;
   color: var(--text-main);
   font-family: var(--font-ui);
-  font-size: 0.84rem;
+  font-size: 0.78rem;
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
   -moz-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%234B5320' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%234B5320' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 0.5rem center;
-  background-size: 13px 13px;
+  background-position: right 0.42rem center;
+  background-size: 11px 11px;
 }
 
 .audit-per-page-form select:focus {
   outline: none;
   border-color: var(--primary-green);
-  box-shadow: 0 0 0 3px rgba(75, 83, 32, 0.14);
+  box-shadow: 0 0 0 2px rgba(75, 83, 32, 0.14);
 }
 
 .audit-pagination-controls {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.3rem;
   flex-wrap: wrap;
 }
 
 .audit-page-numbers {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.25rem;
 }
 
 .audit-page-btn,
@@ -8890,25 +8830,27 @@ html.lt-dark-mode .sg-svg-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 36px;
-  border-radius: 9px;
+  height: 28px;
+  min-height: 0;
+  border-radius: 7px;
   border: 1px solid var(--border-soft);
   background: #FFFFFF;
   color: var(--text-main);
   font-family: var(--font-ui);
-  font-size: 0.84rem;
+  font-size: 0.78rem;
   font-weight: 500;
+  line-height: 1;
   text-decoration: none;
   transition: background-color 0.2s var(--ease), border-color 0.2s var(--ease), color 0.2s var(--ease);
 }
 
 .audit-page-btn {
-  padding: 0 0.85rem;
+  padding: 0 0.65rem;
 }
 
 .audit-page-num {
-  min-width: 36px;
-  padding: 0 0.55rem;
+  min-width: 28px;
+  padding: 0 0.42rem;
 }
 
 button.audit-page-btn,
@@ -9239,7 +9181,7 @@ html.lt-dark-mode .audit-loading-spinner {
   position: fixed;
   right: max(16px, env(safe-area-inset-right));
   bottom: max(16px, env(safe-area-inset-bottom));
-  z-index: 1200;
+  z-index: 150;
   font-family: var(--font-ui);
 }
 
@@ -10024,50 +9966,6 @@ html.lt-dark-mode .remember-details-box:hover {
 
 html.lt-dark-mode .remember-details-box input[type="checkbox"] {
   accent-color: #A9BA6E;
-}
-
-/* Track Order — Review Unlock Note (before Delivered) */
-.track-review-locked {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-top: 18px;
-  padding: 12px 15px;
-  border-radius: var(--radius-sm);
-  background: rgba(75, 83, 32, 0.05);
-  border: 1px dashed rgba(75, 83, 32, 0.28);
-  color: var(--text-muted);
-  font-size: 0.83rem;
-  line-height: 1.5;
-}
-
-.track-review-locked[hidden] {
-  display: none;
-}
-
-.track-review-locked-icon {
-  flex: 0 0 auto;
-  color: #D4A373;
-  font-size: 0.95rem;
-  line-height: 1.35;
-}
-
-.track-review-locked p {
-  margin: 0;
-}
-
-.track-review-locked strong {
-  color: var(--text-dark);
-}
-
-html.lt-dark-mode .track-review-locked {
-  background: rgba(169, 186, 110, 0.07);
-  border-color: rgba(169, 186, 110, 0.28);
-  color: #C7C6BC;
-}
-
-html.lt-dark-mode .track-review-locked strong {
-  color: #ECE9DF;
 }
 
 /* =========================================================
@@ -10904,9 +10802,15 @@ html.lt-dark-mode .admin-review-pill {
   }
 
   .audit-page-btn,
+  .audit-page-num,
+  .audit-per-page-form select {
+    height: 28px;
+    min-height: 0;
+    font-size: 0.76rem;
+  }
+
   .audit-page-num {
-    height: 34px;
-    font-size: 0.8rem;
+    min-width: 28px;
   }
 
   /* Storefront Footer */
@@ -11078,6 +10982,13 @@ html.lt-dark-mode .admin-review-pill {
 }
 
 .receipt-dropzone:hover {
+  border-color: var(--primary-green);
+  background: rgba(75, 83, 32, 0.05);
+}
+
+.receipt-dropzone:focus-within {
+  outline: 2px solid var(--primary-green);
+  outline-offset: 2px;
   border-color: var(--primary-green);
   background: rgba(75, 83, 32, 0.05);
 }

@@ -147,7 +147,7 @@ function get_db(bool $jsonErrors = true): PDO
  * on every subsequent request via a single fast primary-key lookup in store_settings.
  */
 if (!defined('LT_SCHEMA_VERSION')) {
-    define('LT_SCHEMA_VERSION', '2026-12-06-receipt-paymongo-v1');
+    define('LT_SCHEMA_VERSION', '2026-12-07-security-hardening-v2');
 }
 
 /**
@@ -179,23 +179,64 @@ function ensure_portal_tables(PDO $pdo): void
 
     $pdo->exec(
         'CREATE TABLE IF NOT EXISTS admins (
-            id            INT UNSIGNED  NOT NULL AUTO_INCREMENT,
-            full_name     VARCHAR(150)  NOT NULL,
-            email         VARCHAR(190)  NOT NULL,
-            password_hash VARCHAR(255)  NOT NULL,
-            role          VARCHAR(50)   NOT NULL DEFAULT "Manager",
-            status        VARCHAR(20)   NOT NULL DEFAULT "pending",
-            created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            id              INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+            full_name       VARCHAR(150)  NOT NULL,
+            email           VARCHAR(190)  NOT NULL,
+            password_hash   VARCHAR(255)  NOT NULL,
+            role            VARCHAR(50)   NOT NULL DEFAULT "Manager",
+            status          VARCHAR(20)   NOT NULL DEFAULT "pending",
+            session_version INT UNSIGNED  NOT NULL DEFAULT 1,
+            created_at      TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
             UNIQUE KEY uq_admin_email (email)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
     );
 
-    // Upgrade existing admins table if created before the status column existed
+    // Upgrade existing admins table if created before the status/session_version columns existed
     $hasStatus = $pdo->query("SHOW COLUMNS FROM admins LIKE 'status'")->fetch();
     if (!$hasStatus) {
         $pdo->exec('ALTER TABLE admins ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT "approved" AFTER role');
     }
+    if (!$pdo->query("SHOW COLUMNS FROM admins LIKE 'session_version'")->fetch()) {
+        $pdo->exec('ALTER TABLE admins ADD COLUMN session_version INT UNSIGNED NOT NULL DEFAULT 1 AFTER status');
+    }
+
+    // Ensure orders table exists on fresh databases before running incremental ALTER upgrades
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS orders (
+            id                       INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+            tracking_id              VARCHAR(20)   NOT NULL,
+            customer_name            VARCHAR(150)  NOT NULL,
+            customer_email           VARCHAR(190)  NULL,
+            mobile_number            VARCHAR(20)   NOT NULL,
+            delivery_address         TEXT          NOT NULL,
+            order_notes              TEXT          NULL,
+            items_json               JSON          NOT NULL,
+            total_amount             DECIMAL(10,2) NOT NULL,
+            payment_method           VARCHAR(20)   NOT NULL,
+            gcash_reference          VARCHAR(40)   NULL,
+            payment_receipt          VARCHAR(255)  NULL,
+            paymongo_session_id      VARCHAR(80)   NULL,
+            paymongo_payment_id      VARCHAR(80)   NULL,
+            order_status             VARCHAR(30)   NOT NULL DEFAULT "pending_verification",
+            status_note              VARCHAR(255)  NULL,
+            voucher_code             VARCHAR(40)   NULL,
+            discount_amount          DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+            shipping_voucher_code    VARCHAR(40)   NULL,
+            shipping_discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+            created_at               TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            archived_at              DATETIME      NULL DEFAULT NULL,
+            idempotency_key          VARCHAR(64)   NULL DEFAULT NULL,
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_tracking_id (tracking_id),
+            UNIQUE KEY uq_orders_idempotency (idempotency_key),
+            KEY idx_orders_archived (archived_at),
+            KEY idx_orders_arch_created (archived_at, created_at, id),
+            KEY idx_orders_status_created (order_status, created_at),
+            KEY idx_orders_gcash_ref (gcash_reference),
+            KEY idx_orders_paymongo_sess (paymongo_session_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
 
     // Upgrade existing orders table if created before the customer_email column existed
     $hasOrdersTable = $pdo->query("SHOW TABLES LIKE 'orders'")->fetch();
@@ -244,6 +285,12 @@ function ensure_portal_tables(PDO $pdo): void
         }
         if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'paymongo_payment_id'")->fetch()) {
             $pdo->exec('ALTER TABLE orders ADD COLUMN paymongo_payment_id VARCHAR(80) NULL AFTER paymongo_session_id');
+        }
+        if (!$pdo->query("SHOW INDEX FROM orders WHERE Key_name = 'idx_orders_arch_created'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD KEY idx_orders_arch_created (archived_at, created_at, id)');
+        }
+        if (!$pdo->query("SHOW INDEX FROM orders WHERE Key_name = 'idx_orders_status_created'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD KEY idx_orders_status_created (order_status, created_at)');
         }
     }
 
@@ -319,9 +366,13 @@ function ensure_portal_tables(PDO $pdo): void
             PRIMARY KEY (id),
             KEY idx_audit_created (created_at),
             KEY idx_audit_category (category),
-            KEY idx_audit_actor (actor_id)
+            KEY idx_audit_actor (actor_id),
+            KEY idx_audit_actor_name (actor_name)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
     );
+    if (!$pdo->query("SHOW INDEX FROM audit_logs WHERE Key_name = 'idx_audit_actor_name'")->fetch()) {
+        $pdo->exec('ALTER TABLE audit_logs ADD KEY idx_audit_actor_name (actor_name)');
+    }
 
     // Rate Limits table (protects auth & public APIs from brute-force and spam)
     $pdo->exec(
@@ -1044,30 +1095,38 @@ function check_rate_limit(PDO $pdo, string $bucket, int $maxAttempts, int $windo
             $del->execute([':now' => $now]);
         }
 
+        // Atomic fixed-window increment (eliminates TOCTOU burst bypass)
+        $newExp = $now + $windowSeconds;
+        $up = $pdo->prepare(
+            'INSERT INTO rate_limits (bucket_key, hits, expires_at)
+             VALUES (:k, 1, :exp1)
+             ON DUPLICATE KEY UPDATE
+               hits = IF(expires_at <= :now1, 1, hits + 1),
+               expires_at = IF(expires_at <= :now2, :exp2, expires_at)'
+        );
+        $up->execute([
+            ':k'    => $key,
+            ':exp1' => $newExp,
+            ':now1' => $now,
+            ':now2' => $now,
+            ':exp2' => $newExp,
+        ]);
+
         $stmt = $pdo->prepare('SELECT hits, expires_at FROM rate_limits WHERE bucket_key = :k LIMIT 1');
         $stmt->execute([':k' => $key]);
         $row = $stmt->fetch();
 
-        if (!$row || (int)$row['expires_at'] <= $now) {
-            $newExp = $now + $windowSeconds;
-            $up = $pdo->prepare(
-                'INSERT INTO rate_limits (bucket_key, hits, expires_at)
-                 VALUES (:k, 1, :exp)
-                 ON DUPLICATE KEY UPDATE hits = 1, expires_at = VALUES(expires_at)'
-            );
-            $up->execute([':k' => $key, ':exp' => $newExp]);
+        if (!$row) {
             return ['allowed' => true, 'retry_after' => 0];
         }
 
         $hits = (int)$row['hits'];
         $exp  = (int)$row['expires_at'];
 
-        if ($hits >= $maxAttempts) {
+        if ($hits > $maxAttempts) {
             return ['allowed' => false, 'retry_after' => max(1, $exp - $now)];
         }
 
-        $inc = $pdo->prepare('UPDATE rate_limits SET hits = hits + 1 WHERE bucket_key = :k');
-        $inc->execute([':k' => $key]);
         return ['allowed' => true, 'retry_after' => 0];
     } catch (Throwable $e) {
         lt_log_warning('Rate limit check failed: ' . $e->getMessage(), ['bucket' => $bucket], $e);
@@ -1217,14 +1276,16 @@ function expire_stale_pending_orders(PDO $pdo, ?int $expiryHours = null): int
              ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
         )->execute([':ts' => (string)$now]);
 
+        $pmHours = max(1, (int)env('PAYMONGO_PENDING_EXPIRY_HOURS', '2'));
         $selStale = $pdo->prepare(
             'SELECT id FROM orders
-             WHERE order_status IN ("pending_verification", "pending_payment")
-               AND created_at < DATE_SUB(NOW(), INTERVAL :hrs HOUR)
+             WHERE (order_status = "pending_verification" AND created_at < DATE_SUB(NOW(), INTERVAL :hrs HOUR))
+                OR (order_status = "pending_payment" AND created_at < DATE_SUB(NOW(), INTERVAL :pmHrs HOUR))
              ORDER BY id ASC
              LIMIT 25'
         );
         $selStale->bindValue(':hrs', $hours, PDO::PARAM_INT);
+        $selStale->bindValue(':pmHrs', $pmHours, PDO::PARAM_INT);
         $selStale->execute();
         $staleIds = $selStale->fetchAll(PDO::FETCH_COLUMN);
 

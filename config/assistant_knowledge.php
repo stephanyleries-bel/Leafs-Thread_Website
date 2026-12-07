@@ -293,7 +293,7 @@ Fit Tips:
 
 === ORDERING, PAYMENTS, SHIPPING & TRACKING ===
 - Guest Shopping: No customer login or account is needed! Click "Enter Storefront" from the welcome page, pick your items and sizes, add to cart, and complete guest checkout.
-- Payment Methods: Cash on Delivery (COD) and GCash / InstaPay QR Payment (scan with GCash, Maya, or any PH banking app and enter your reference number at checkout).
+- Payment Methods: Cash on Delivery (COD), Instant Online Payment via PayMongo (GCash, Maya, QR Ph, GrabPay, and Credit/Debit Cards with automatic confirmation), and Manual Online Payment (InstaPay / QR Ph — scan our QR code and upload your receipt screenshot + reference number at checkout).
 - Shipping Rates:
 {$shippingText}
 - Public Vouchers:
@@ -310,6 +310,7 @@ Fit Tips:
   - Ms. Mary Ann Balbuena — Creative Manager (mary.chan0itachi@gmail.com)
   - Ms. Stephany Sumayao — Finance Manager (stephanyleries@gmail.com)
   - Ms. Franzen Lagartera — Marketing Officer (franzenlagartera3@gmail.com)
+  (For general inquiries, customers can also reach our official email: leaf.and.thread2026@gmail.com)
 PROMPT;
 }
 

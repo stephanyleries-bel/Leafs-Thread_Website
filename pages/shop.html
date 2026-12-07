@@ -9,6 +9,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Leafs &amp; Thread">
   <meta name="description" content="Leafs &amp; Thread — purpose-driven, authentic, and eco-conscious clothing handcrafted from upcycled zero-waste textiles and organic linen.">
+  <meta property="og:title" content="Leafs &amp; Thread | Woven by Nature, Made with Purpose">
+  <meta property="og:description" content="Purpose-driven, eco-conscious Philippine apparel handcrafted from upcycled katsa textiles and organic linen.">
+  <meta property="og:type" content="website">
   <title>Leafs &amp; Thread | Woven by Nature, Made with Purpose</title>
 
   <link rel="icon" type="image/png" href="../assets/logo.png">
@@ -19,9 +22,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,500;1,600;1,700&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Roboto:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="../assets/css/style.css?v=20261206d">
+  <link rel="stylesheet" href="../assets/css/style.css?v=20261207">
 </head>
 <body>
+  <a href="#mainContent" class="skip-link">Skip to main content</a>
 
   <!-- ================= NAVBAR ================= -->
   <header class="navbar" id="navbar">
@@ -42,8 +46,8 @@
         <li><a href="#shop" class="nav-link">Shop</a></li>
         <li><a href="#sustainability" class="nav-link">Sustainability</a></li>
         <li><a href="#about" class="nav-link">About</a></li>
-        <li><a href="#help" class="nav-link">Help</a></li>
         <li><a href="#contact" class="nav-link">Contact</a></li>
+        <li><a href="#help" class="nav-link">Help</a></li>
         <li><a href="#track" class="nav-link" id="openTrackOrder">Track Order</a></li>
         <li><a href="../index.html" class="nav-link-portal">Switch Role</a></li>
       </ul>
@@ -59,7 +63,7 @@
     </nav>
   </header>
 
-  <main>
+  <main id="mainContent">
     <!-- ================= HERO ================= -->
     <section class="hero" id="home">
       <div class="container">
@@ -164,7 +168,7 @@
         <div class="film-grid">
           <article class="film-card">
             <div class="film-video-wrap">
-              <video class="film-video" controls muted loop playsinline preload="metadata" poster="../assets/products/katsa-shirt-front.jpg">
+              <video class="film-video" controls muted loop playsinline preload="none" poster="../assets/products/katsa-shirt-front.jpg">
                 <source src="../assets/media/commercial-1.mp4" type="video/mp4">
               </video>
             </div>
@@ -177,7 +181,7 @@
 
           <article class="film-card">
             <div class="film-video-wrap">
-              <video class="film-video" controls muted loop playsinline preload="metadata" poster="../assets/products/katsa-pants-back.jpg">
+              <video class="film-video" controls muted loop playsinline preload="none" poster="../assets/products/katsa-pants-back.jpg">
                 <source src="../assets/media/commercial-2.mp4" type="video/mp4">
               </video>
             </div>
@@ -627,7 +631,7 @@
   <!-- ================= CART DRAWER ================= -->
   <div class="overlay" id="overlay" hidden></div>
 
-  <aside class="cart-drawer" id="cartDrawer" aria-label="Shopping cart" aria-hidden="true">
+  <aside class="cart-drawer" id="cartDrawer" role="dialog" aria-modal="true" aria-label="Shopping cart" aria-hidden="true">
     <div class="drawer-header">
       <h2>Your Cart</h2>
       <button class="icon-btn" id="closeCart" aria-label="Close cart">&times;</button>
@@ -897,7 +901,7 @@
                     <small class="error-msg" id="gcashRefError"></small>
                   </div>
                   <div class="form-group receipt-upload-group">
-                    <label for="paymentReceipt">Payment Receipt Screenshot <span class="req">*</span></label>
+                    <span class="field-label" style="display:block;font-size:0.84rem;font-weight:600;margin-bottom:0.4rem;">Payment Receipt Screenshot <span class="req">*</span></span>
                     <label class="receipt-dropzone" id="receiptDropzone" for="paymentReceipt">
                       <input type="file" id="paymentReceipt" name="paymentReceipt" accept="image/jpeg,image/png,image/webp">
                       <span class="receipt-dropzone-icon" aria-hidden="true">
@@ -1066,7 +1070,7 @@
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
-            <span>Download Receipt (PDF)</span>
+            <span>Print / Save Receipt (PDF)</span>
           </button>
           <button type="button" class="btn btn-outline" id="emailReceiptBtn">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -1355,12 +1359,7 @@
           </div>
         </div>
 
-        <!-- Order Tracker Customer Rating & Review (Unlocked on Delivered) -->
-        <div class="track-review-locked" id="trackReviewLockedNote" hidden role="note">
-          <span class="track-review-locked-icon" aria-hidden="true">★</span>
-          <p>Product ratings unlock once your order is <strong>delivered</strong>. We’ll also send you an email with a quick rating link as soon as it arrives.</p>
-        </div>
-
+        <!-- Order Tracker Customer Rating & Review (Shown Only When Delivered) -->
         <section class="order-review-section" id="trackReviewSection" hidden aria-label="Rate your ordered products">
           <div class="order-review-header">
             <p class="eyebrow">Customer Feedback</p>
@@ -1420,10 +1419,10 @@
   <!-- Toast -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="../assets/js/confirm-modal.js"></script>
-  <script src="../assets/js/script.js?v=20261206"></script>
+  <script src="../assets/js/confirm-modal.js" defer></script>
+  <script src="../assets/js/script.js?v=20261207" defer></script>
   <script src="../assets/js/assistant.js" data-api-url="../api/assistant.php" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility@2.2.333/dist/sienna-accessibility.umd.js" integrity="sha384-0KH2WYpIKGviyNd2L73jN0B5O/d6vMdncUyRe/ZuE1f9wLaExDOAJE6OH5TQRtOQ" crossorigin="anonymous" defer></script>
   <script src="../assets/js/sienna-enhancements.js" defer></script>
 </body>
 </html>

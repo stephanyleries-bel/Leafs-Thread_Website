@@ -17,6 +17,8 @@ require_once $projectRoot . '/errors/error-page.php';
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: SAMEORIGIN');
 header('Referrer-Policy: strict-origin-when-cross-origin');
+header('Permissions-Policy: geolocation=(), microphone=(), camera=()');
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self'; connect-src 'self' https://psgc.gitlab.io; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'");
 
 $parsedPath  = parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
 $path        = is_string($parsedPath) && $parsedPath !== '' ? $parsedPath : '/';

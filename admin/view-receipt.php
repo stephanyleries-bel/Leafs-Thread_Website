@@ -30,10 +30,12 @@ try {
     $pdo = get_db(false);
     ensure_portal_tables($pdo);
 
-    $me = $pdo->prepare('SELECT id, status FROM admins WHERE id = :id LIMIT 1');
+    $me = $pdo->prepare('SELECT id, status, session_version FROM admins WHERE id = :id LIMIT 1');
     $me->execute([':id' => (int)$_SESSION['admin_id']]);
     $admin = $me->fetch();
-    if (!$admin || ($admin['status'] ?? '') !== 'approved') {
+    $sessVer = (int)($_SESSION['admin_session_version'] ?? 0);
+    $dbVer   = (int)($admin['session_version'] ?? 1);
+    if (!$admin || ($admin['status'] ?? '') !== 'approved' || ($sessVer > 0 && $sessVer !== $dbVer)) {
         http_response_code(403);
         header('Content-Type: text/plain; charset=utf-8');
         echo 'Access denied.';
@@ -72,7 +74,10 @@ try {
     header('Content-Type: ' . $mime);
     header('Content-Length: ' . (string)filesize($fullPath));
     header('X-Content-Type-Options: nosniff');
-    header('Cache-Control: private, max-age=300');
+    header('X-Frame-Options: SAMEORIGIN');
+    header("Content-Security-Policy: default-src 'none'; sandbox");
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
     header('Content-Disposition: inline; filename="' . $filename . '"');
     readfile($fullPath);
     exit;

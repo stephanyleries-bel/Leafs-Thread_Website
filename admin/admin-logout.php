@@ -8,6 +8,16 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/config/db.php';
 start_secure_session();
 
+// Require POST + valid CSRF token to prevent cross-site logout CSRF
+$method    = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+$csrfToken = (string)($_SESSION['csrf_token'] ?? '');
+$postedTok = (string)($_POST['csrf_token'] ?? '');
+
+if ($method !== 'POST' || $csrfToken === '' || !hash_equals($csrfToken, $postedTok)) {
+    header('Location: ' . (!empty($_SESSION['admin_id']) ? 'admin.php' : 'admin-auth.php?mode=login'));
+    exit;
+}
+
 if (!empty($_SESSION['admin_id'])) {
     try {
         $pdo = get_db(false);

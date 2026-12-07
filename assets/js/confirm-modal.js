@@ -7,6 +7,8 @@
 
   let overlay = null;
   let activeResolve = null;
+  let activeMode = "confirm";
+  let lastTriggerEl = null;
 
   function ensureModal() {
     if (overlay) return overlay;
@@ -17,6 +19,7 @@
     overlay.setAttribute("role", "dialog");
     overlay.setAttribute("aria-modal", "true");
     overlay.setAttribute("aria-labelledby", "ltConfirmTitle");
+    overlay.setAttribute("aria-describedby", "ltConfirmMsg");
     overlay.hidden = true;
 
     overlay.innerHTML =
@@ -45,6 +48,10 @@
       const fn = activeResolve;
       activeResolve = null;
       overlay.hidden = true;
+      if (lastTriggerEl && typeof lastTriggerEl.focus === "function") {
+        lastTriggerEl.focus();
+        lastTriggerEl = null;
+      }
       fn(val);
     };
 
@@ -69,9 +76,24 @@
     });
 
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && overlay && !overlay.hidden) {
+      if (!overlay || overlay.hidden) return;
+      if (e.key === "Escape") {
         e.stopPropagation();
         closeWith(overlay.dataset.mode === "prompt" ? null : false);
+      } else if (e.key === "Tab") {
+        const focusables = Array.from(
+          overlay.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')
+        ).filter((el) => el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     }, true);
 
@@ -79,12 +101,21 @@
   }
 
   function ltConfirm(opts) {
+    // Resolve any previously open dialog cleanly so promises never hang
+    if (activeResolve) {
+      const prev = activeResolve;
+      activeResolve = null;
+      prev(activeMode === "prompt" ? null : false);
+    }
+
     const o = typeof opts === "string" ? { message: opts } : (opts || {});
     const modal = ensureModal();
     const isDanger = o.variant === "danger";
     const isPrompt = Boolean(o.prompt);
 
-    modal.dataset.mode = isPrompt ? "prompt" : "confirm";
+    lastTriggerEl = document.activeElement;
+    activeMode = isPrompt ? "prompt" : "confirm";
+    modal.dataset.mode = activeMode;
 
     const iconEl = modal.querySelector("#ltConfirmIcon");
     iconEl.className = "lt-confirm-icon" + (isDanger ? " is-danger" : "");

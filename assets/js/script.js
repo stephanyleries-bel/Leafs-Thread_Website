@@ -166,10 +166,29 @@
     return { text: stock + " in stock", cls: "" };
   };
 
+  const MAX_QTY_PER_LINE = 10;
+  const MAX_QTY_PER_ORDER = 25;
+  const SAVED_CHECKOUT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
   const resolveAssetUrl = (url) => {
-    if (!url) return "";
-    if (/^(https?:\/\/|\/|\.\.\/|data:)/i.test(url)) return url;
-    return "../" + url;
+    if (!url || typeof url !== "string") return "";
+    const trimmed = url.trim();
+    if (/^(https?:\/\/|\/|\.\.\/)/i.test(trimmed)) return trimmed;
+    if (/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(trimmed)) return trimmed;
+    if (/^data:/i.test(trimmed) || /^javascript:/i.test(trimmed)) return "";
+    return "../" + trimmed;
+  };
+
+  const isTrustedPayMongoUrl = (url) => {
+    try {
+      const parsed = new URL(url);
+      return (
+        parsed.protocol === "https:" &&
+        (parsed.hostname === "paymongo.com" || parsed.hostname.endsWith(".paymongo.com"))
+      );
+    } catch (e) {
+      return false;
+    }
   };
 
   /* ---------- State ---------- */
@@ -351,6 +370,7 @@
       const activeVar = getVariant(p, defaultSize);
       const stockInfo = stockLabel(activeVar.stock);
 
+      const safeId = escapeHTML(p.id);
       const sizes = SIZES.map((s) => {
         const v = getVariant(p, s);
         const isOut = v.stock <= 0;
@@ -358,7 +378,7 @@
         const disabled = isOut ? " disabled" : "";
         return (
           '<label class="size-option' + (isOut ? " is-out" : "") + '" title="' + (isOut ? "Out of stock" : pesoShort(v.price) + " · " + v.stock + " in stock") + '">' +
-          '<input type="radio" name="size-' + p.id + '" value="' + s + '"' + checked + disabled + ">" +
+          '<input type="radio" name="size-' + safeId + '" value="' + s + '"' + checked + disabled + ">" +
           "<span>" + s + "</span></label>"
         );
       }).join("");
@@ -366,9 +386,9 @@
       const frontUrl = resolveAssetUrl(p.image_url);
       const backUrl = resolveAssetUrl(p.back_image_url);
       const mediaHTML = frontUrl
-        ? '<img class="product-photo" src="' + escapeHTML(frontUrl) + '" alt="' + escapeHTML(p.name) + '" data-front="' + escapeHTML(frontUrl) + '"' +
+        ? '<img class="product-photo" src="' + escapeHTML(frontUrl) + '" alt="' + escapeHTML(p.name) + '" loading="lazy" decoding="async" data-front="' + escapeHTML(frontUrl) + '"' +
           (backUrl ? ' data-back="' + escapeHTML(backUrl) + '"' : "") + ">" +
-          (backUrl ? '<button type="button" class="view-toggle-btn" data-toggle-view="' + p.id + '">See Back View</button>' : "")
+          (backUrl ? '<button type="button" class="view-toggle-btn" data-toggle-view="' + safeId + '">See Back View</button>' : "")
         : (ART[p.art] || ART.shirt);
 
       const allOut = SIZES.every((s) => getVariant(p, s).stock <= 0);
@@ -376,7 +396,7 @@
       const ratingHTML = buildProductRatingHTML(p.id);
 
       return (
-        '<article class="product-card" data-id="' + p.id + '">' +
+        '<article class="product-card" data-id="' + safeId + '">' +
         '<div class="product-media' + (p.image_url ? " has-photo" : "") + '">' +
         (p.badge ? '<span class="product-badge">' + escapeHTML(p.badge) + "</span>" : "") +
         mediaHTML +
@@ -387,7 +407,7 @@
         ratingHTML +
         '<p class="product-desc">' + escapeHTML(p.desc) + "</p>" +
         '<div class="size-header">' +
-        '<p class="size-label" id="size-label-' + p.id + '">Select Size</p>' +
+        '<p class="size-label" id="size-label-' + safeId + '">Select Size</p>' +
         '<div class="size-header-meta">' +
         '<button type="button" class="size-guide-inline-btn" data-open-size-guide="' + guideType + '">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
@@ -397,10 +417,10 @@
         '<span class="stock-status ' + stockInfo.cls + '" data-stock-status>' + stockInfo.text + "</span>" +
         "</div>" +
         "</div>" +
-        '<div class="size-selector" role="radiogroup" aria-labelledby="size-label-' + p.id + '">' + sizes + "</div>" +
+        '<div class="size-selector" role="radiogroup" aria-labelledby="size-label-' + safeId + '">' + sizes + "</div>" +
         '<div class="product-footer">' +
         '<span class="product-price" data-product-price>' + pesoShort(activeVar.price) + "</span>" +
-        '<button type="button" class="btn-add" data-add="' + p.id + '"' + (allOut || activeVar.stock <= 0 ? " disabled" : "") + ">" +
+        '<button type="button" class="btn-add" data-add="' + safeId + '"' + (allOut || activeVar.stock <= 0 ? " disabled" : "") + ">" +
         (allOut ? "Out of Stock" : "Add to Cart") +
         "</button>" +
         "</div></div></article>"
@@ -425,9 +445,12 @@
     el.cartItems.innerHTML = cart
       .map((item, index) => {
         const p = findProduct(item.id);
+        if (!p) return "";
         const unitPrice = getVariant(p, item.size).price;
+        const safeSize = escapeHTML(item.size);
+        const safeQty = Math.max(1, Number(item.qty) || 1);
         const thumbHTML = p.image_url
-          ? '<img src="' + escapeHTML(resolveAssetUrl(p.image_url)) + '" alt="' + escapeHTML(p.name) + '">'
+          ? '<img src="' + escapeHTML(resolveAssetUrl(p.image_url)) + '" alt="' + escapeHTML(p.name) + '" loading="lazy" decoding="async">'
           : (ART[p.art] || ART.shirt);
         return (
           '<li class="cart-item">' +
@@ -436,17 +459,17 @@
           '<div class="cart-top">' +
           "<div>" +
           '<p class="cart-name">' + escapeHTML(p.name) + "</p>" +
-          '<p class="cart-meta">Size: <strong>' + item.size + "</strong> · " + pesoShort(unitPrice) + " each</p>" +
+          '<p class="cart-meta">Size: <strong>' + safeSize + "</strong> · " + pesoShort(unitPrice) + " each</p>" +
           "</div>" +
-          '<button type="button" class="cart-remove" data-remove="' + index + '" aria-label="Remove ' + escapeHTML(p.name) + ' size ' + item.size + '">Remove</button>' +
+          '<button type="button" class="cart-remove" data-remove="' + index + '" aria-label="Remove ' + escapeHTML(p.name) + ' size ' + safeSize + '">Remove</button>' +
           "</div>" +
           '<div class="cart-bottom">' +
           '<div class="qty-control">' +
           '<button type="button" class="qty-btn" data-dec="' + index + '" aria-label="Decrease quantity">−</button>' +
-          '<span class="qty-value" aria-live="polite">' + item.qty + "</span>" +
+          '<span class="qty-value" aria-live="polite">' + safeQty + "</span>" +
           '<button type="button" class="qty-btn" data-inc="' + index + '" aria-label="Increase quantity">+</button>' +
           "</div>" +
-          '<span class="cart-line-total">' + peso(unitPrice * item.qty) + "</span>" +
+          '<span class="cart-line-total">' + peso(unitPrice * safeQty) + "</span>" +
           "</div></div></li>"
         );
       })
@@ -463,8 +486,18 @@
       return false;
     }
 
+    const totalCartQty = cart.reduce((n, i) => n + (Number(i.qty) || 0), 0);
+    if (totalCartQty + 1 > MAX_QTY_PER_ORDER) {
+      showToast("Maximum of " + MAX_QTY_PER_ORDER + " total items per order. Contact us for wholesale orders.");
+      return false;
+    }
+
     const existing = cart.find((i) => i.id === id && i.size === size);
     const nextQty = existing ? existing.qty + 1 : 1;
+    if (nextQty > MAX_QTY_PER_LINE) {
+      showToast("Maximum of " + MAX_QTY_PER_LINE + " units per item/size per order.");
+      return false;
+    }
     if (nextQty > stock) {
       showToast("Only " + stock + " left in stock for size " + size);
       return false;
@@ -490,6 +523,15 @@
     const item = cart[index];
     if (!item) return;
     if (delta > 0) {
+      const totalCartQty = cart.reduce((n, i) => n + (Number(i.qty) || 0), 0);
+      if (totalCartQty + delta > MAX_QTY_PER_ORDER) {
+        showToast("Maximum of " + MAX_QTY_PER_ORDER + " total items per order.");
+        return;
+      }
+      if (item.qty + delta > MAX_QTY_PER_LINE) {
+        showToast("Maximum of " + MAX_QTY_PER_LINE + " units per item/size per order.");
+        return;
+      }
       const { stock } = getVariant(findProduct(item.id), item.size);
       if (item.qty + delta > stock) {
         showToast("Only " + stock + " left in stock for size " + item.size);
@@ -589,11 +631,22 @@
     return items
       .map((item) => {
         const p = findProduct(item.id);
-        const unitPrice = getVariant(p, item.size).price;
+        const name = item.name || (p ? p.name : item.id || "Item");
+        const qty = Math.max(1, Number(item.qty) || 1);
+        const unitPrice =
+          typeof item.unitPrice === "number" && item.unitPrice > 0
+            ? item.unitPrice
+            : p
+            ? getVariant(p, item.size).price
+            : 0;
+        const lineTotal =
+          typeof item.lineTotal === "number" && item.lineTotal > 0
+            ? item.lineTotal
+            : unitPrice * qty;
         return (
-          '<li class="summary-item"><span>' + escapeHTML(p.name) +
-          "<small>Size " + item.size + " × " + item.qty + "</small></span>" +
-          '<span class="summary-item-price">' + peso(unitPrice * item.qty) + "</span></li>"
+          '<li class="summary-item"><span>' + escapeHTML(name) +
+          "<small>Size " + escapeHTML(item.size || "-") + " × " + qty + "</small></span>" +
+          '<span class="summary-item-price">' + peso(lineTotal) + "</span></li>"
         );
       })
       .join("");
@@ -804,6 +857,8 @@
 
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && !menu.hidden) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
           menu.hidden = true;
           picker.classList.remove("is-open");
           trigger.setAttribute("aria-expanded", "false");
@@ -1355,6 +1410,17 @@
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return null;
       if (!parsed.fullName && !parsed.email && !parsed.mobile) return null;
+      if (parsed.savedAt) {
+        const savedTs = Date.parse(parsed.savedAt);
+        if (!Number.isNaN(savedTs) && Date.now() - savedTs > SAVED_CHECKOUT_TTL_MS) {
+          try {
+            localStorage.removeItem(SAVED_CHECKOUT_KEY);
+          } catch (_) {
+            /* ignore */
+          }
+          return null;
+        }
+      }
       return parsed;
     } catch (e) {
       return null;
@@ -1384,7 +1450,7 @@
       street: addrEl.street() ? addrEl.street().value.trim() : "",
       postal: addrEl.postal() ? addrEl.postal().value.trim() : "",
       fullAddressPreview: composeFullAddress(),
-      payment: selectedPayment() === "gcash" ? "gcash" : "cod",
+      payment: ["gcash", "paymongo"].includes(selectedPayment()) ? selectedPayment() : "cod",
     };
 
     try {
@@ -1430,7 +1496,12 @@
       const addrShort =
         saved.fullAddressPreview ||
         [saved.street, saved.cityName || saved.intlCity, saved.country].filter(Boolean).join(", ");
-      const paymentLabel = saved.payment === "gcash" ? "Online Payment (InstaPay / QR Ph)" : "Cash on Delivery (COD)";
+      const paymentLabel =
+        saved.payment === "paymongo"
+          ? "PayMongo (Instant Online Payment)"
+          : saved.payment === "gcash"
+          ? "Online Payment (InstaPay / QR Ph)"
+          : "Cash on Delivery (COD)";
       const lines = [
         saved.mobile ? "<strong>Mobile:</strong> " + escapeHTML(saved.mobile) : "",
         saved.email ? "<strong>Email:</strong> " + escapeHTML(saved.email) : "",
@@ -1526,7 +1597,10 @@
         }
       }
 
-      const preferredPayment = saved.payment === "gcash" ? "gcash" : "cod";
+      let preferredPayment = ["gcash", "paymongo"].includes(saved.payment) ? saved.payment : "cod";
+      if (preferredPayment === "paymongo" && el.paymongoOptionWrap && el.paymongoOptionWrap.hidden) {
+        preferredPayment = "cod";
+      }
       const payRadio = $('input[name="payment"][value="' + preferredPayment + '"]', el.form);
       if (payRadio) payRadio.checked = true;
       updatePaymentUI();
@@ -1893,8 +1967,11 @@
         throw new Error((result && result.message) || "Unable to place your order. Please try again.");
       }
 
-      // PayMongo redirect flow: save form prefs if requested, then send customer to PayMongo Checkout
+      // PayMongo redirect flow: validate PayMongo URL, save form prefs if requested, then redirect
       if (result.paymongo_checkout_url) {
+        if (!isTrustedPayMongoUrl(result.paymongo_checkout_url)) {
+          throw new Error("Received an invalid payment redirect URL. Please try again.");
+        }
         if (el.rememberCheckoutDetails && el.rememberCheckoutDetails.checked) {
           saveCheckoutDetailsFromForm();
         }
@@ -2813,6 +2890,12 @@
     const status = order.order_status || "pending_verification";
 
     const statusInfo = {
+      pending_payment: {
+        cls: "is-pending",
+        step: 1,
+        title: "Awaiting PayMongo Payment",
+        desc: "This order is awaiting instant online payment via PayMongo. Unpaid sessions automatically expire and release reserved stock.",
+      },
       pending_verification: {
         cls: "is-pending",
         step: 1,
@@ -2912,9 +2995,7 @@
 
     const trackRevSection = $("#trackReviewSection");
     const trackRevList = $("#trackReviewList");
-    const trackRevLocked = $("#trackReviewLockedNote");
     if (status === "delivered") {
-      if (trackRevLocked) trackRevLocked.hidden = true;
       renderOrderReviewCards(
         trackRevSection,
         trackRevList,
@@ -2925,7 +3006,6 @@
     } else {
       if (trackRevSection) trackRevSection.hidden = true;
       if (trackRevList) trackRevList.innerHTML = "";
-      if (trackRevLocked) trackRevLocked.hidden = status === "rejected";
     }
 
     if (resultEl) resultEl.hidden = false;
@@ -3053,7 +3133,7 @@
         '<span class="star-picker-hint" data-star-hint>Tap to rate</span>' +
         "</div>" +
         "</div>" +
-        '<input type="text" class="order-review-verify" maxlength="190" value="' + escapeHTML(prefillVerify) + '" placeholder="Verify with your order email or last 4 digits of mobile *" aria-label="Verify order ownership with email or last 4 digits of mobile" autocomplete="off">' +
+        '<input type="text" class="order-review-verify" maxlength="190" value="' + escapeHTML(prefillVerify) + '" placeholder="Verify with your full order email or mobile number *" aria-label="Verify order ownership with your full email or mobile number" autocomplete="off">' +
         '<textarea class="order-review-comment" rows="2" maxlength="1000" placeholder="Share your thoughts on fit, fabric, or quality (optional)…"></textarea>' +
         '<div class="order-review-footer">' +
         '<small class="order-review-error" role="alert"></small>' +
@@ -3098,7 +3178,7 @@
         }
         const contactVerify = verifyEl ? verifyEl.value.trim() : "";
         if (!contactVerify) {
-          if (errorEl) errorEl.textContent = "Please enter your order email or last 4 digits of your mobile number.";
+          if (errorEl) errorEl.textContent = "Please enter the full email address or mobile number used on your order.";
           if (verifyEl) verifyEl.focus();
           return;
         }
@@ -3158,7 +3238,8 @@
     );
   }
 
-  async function openReviewsModal(sku) {
+  async function openReviewsModal(sku, page) {
+    const reqPage = Math.max(1, Number(page) || 1);
     const modal = $("#reviewsModal");
     const titleEl = $("#reviewsModalTitle");
     const summaryBar = $("#reviewsSummaryBar");
@@ -3166,17 +3247,19 @@
     if (!modal || !sku) return;
 
     const product = findProduct(sku);
-    reviewsLastFocused = document.activeElement;
     if (titleEl) {
       titleEl.innerHTML = escapeHTML(product ? product.name : "Product") + " <em>Reviews</em>";
     }
-    if (summaryBar) summaryBar.innerHTML = "";
+    if (summaryBar && modal.hidden) summaryBar.innerHTML = "";
     if (bodyEl) bodyEl.innerHTML = '<p class="reviews-loading">Loading customer reviews…</p>';
 
-    modal.hidden = false;
-    setPageScrollLock(true);
-    const closeBtn = $("#closeReviewsModal");
-    if (closeBtn) closeBtn.focus();
+    if (modal.hidden) {
+      reviewsLastFocused = document.activeElement;
+      modal.hidden = false;
+      setPageScrollLock(true);
+      const closeBtn = $("#closeReviewsModal");
+      if (closeBtn) closeBtn.focus();
+    }
 
     if (window.location.protocol === "file:") {
       if (bodyEl) bodyEl.innerHTML = '<p class="reviews-empty">Customer reviews are available when the store is running on the web server.</p>';
@@ -3184,9 +3267,10 @@
     }
 
     try {
-      const res = await fetch(REVIEWS_ENDPOINT + "?product_sku=" + encodeURIComponent(sku), {
-        headers: { Accept: "application/json" },
-      });
+      const res = await fetch(
+        REVIEWS_ENDPOINT + "?product_sku=" + encodeURIComponent(sku) + "&page=" + reqPage + "&per_page=10",
+        { headers: { Accept: "application/json" } }
+      );
       const data = await res.json();
       if (!res.ok || !data || data.success !== true) {
         if (bodyEl) bodyEl.innerHTML = '<p class="reviews-empty">Could not load reviews right now.</p>';
@@ -3221,6 +3305,25 @@
       }
 
       if (bodyEl) {
+        const pg = data.pagination || {};
+        const totalRevs = Number(pg.total != null ? pg.total : summary.review_count || reviews.length);
+        const curPage = Math.max(1, Number(pg.page || reqPage));
+        const totalPages = Math.max(1, Number(pg.total_pages || Math.ceil(totalRevs / 10)));
+        const showPager = totalRevs > 10 && totalPages > 1;
+
+        const pagerHtml = showPager
+          ? '<nav class="audit-pagination" aria-label="Product reviews pagination">' +
+            '<span class="audit-page-info">Page <strong>' + curPage + "</strong> of <strong>" + totalPages + "</strong></span>" +
+            '<div class="audit-pagination-controls">' +
+            (curPage > 1
+              ? '<button type="button" class="audit-page-btn" data-reviews-page="' + (curPage - 1) + '">&larr; Prev</button>'
+              : '<span class="audit-page-btn is-disabled" aria-disabled="true">&larr; Prev</span>') +
+            (curPage < totalPages
+              ? '<button type="button" class="audit-page-btn" data-reviews-page="' + (curPage + 1) + '">Next &rarr;</button>'
+              : '<span class="audit-page-btn is-disabled" aria-disabled="true">Next &rarr;</span>') +
+            "</div></nav>"
+          : "";
+
         bodyEl.innerHTML =
           '<ul class="reviews-list">' +
           reviews
@@ -3247,7 +3350,17 @@
               );
             })
             .join("") +
-          "</ul>";
+          "</ul>" +
+          pagerHtml;
+
+        if (showPager) {
+          bodyEl.querySelectorAll("[data-reviews-page]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const nextPg = Number(btn.getAttribute("data-reviews-page")) || 1;
+              openReviewsModal(sku, nextPg);
+            });
+          });
+        }
       }
     } catch (err) {
       if (bodyEl) bodyEl.innerHTML = '<p class="reviews-empty">Cannot reach the server right now. Please try again.</p>';
@@ -3284,6 +3397,11 @@
   function setupHeroReel() {
     const video = $("#heroVideo");
     if (!video) return;
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      video.removeAttribute("autoplay");
+      video.pause();
+      return;
+    }
     video.play().catch(() => {});
   }
 
@@ -3344,37 +3462,73 @@
     }
   }
 
-  async function handlePayMongoReturn(pmStatus, trackingId, sig) {
-    const endpoint =
-      "../api/paymongo_verify.php?tracking_id=" +
-      encodeURIComponent(trackingId) +
-      "&sig=" +
-      encodeURIComponent(sig || "") +
-      (pmStatus === "cancelled" ? "&action=cancel" : "");
+  async function handlePayMongoReturn(pmStatus, trackingId, sig, exp) {
+    const clearReturnParams = () => {
+      if (window.history && typeof window.history.replaceState === "function") {
+        window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+      }
+    };
 
     if (pmStatus === "cancelled") {
       try {
-        await fetch(endpoint, { headers: { Accept: "application/json" } });
+        await fetch("../api/paymongo_verify.php", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            action: "cancel",
+            tracking_id: trackingId,
+            sig: sig || "",
+            exp: Number(exp) || 0,
+          }),
+        });
       } catch (e) {
         /* ignore */
       }
+      clearReturnParams();
       showToast("PayMongo payment was cancelled. Your cart is still saved if you'd like to try again.");
       return;
     }
 
+    const endpoint =
+      "../api/paymongo_verify.php?tracking_id=" +
+      encodeURIComponent(trackingId) +
+      "&exp=" +
+      encodeURIComponent(exp || "") +
+      "&sig=" +
+      encodeURIComponent(sig || "");
+
     showToast("Verifying your PayMongo payment…");
     try {
-      const res = await fetch(endpoint, { headers: { Accept: "application/json" } });
-      const data = await res.json();
-      if (!res.ok || !data || data.success !== true) {
-        showToast((data && data.message) || "Could not verify PayMongo payment right now.");
+      let res = null;
+      let data = null;
+      const maxAttempts = 4;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        res = await fetch(endpoint, { headers: { Accept: "application/json" } });
+        data = await res.json();
+        if (res.ok && data && data.success === true && data.paid) {
+          break;
+        }
+        // Retry briefly if payment is still finalizing or transient 502
+        if (attempt < maxAttempts && ((!res.ok && res.status === 502) || (res.ok && data && data.success === true && !data.paid))) {
+          await new Promise((r) => setTimeout(r, 2000));
+          continue;
+        }
+        break;
+      }
+
+      if (!res || !res.ok || !data || data.success !== true) {
+        showToast((data && data.message) || "Could not verify PayMongo payment right now. Please refresh to retry.");
         return;
       }
 
       if (!data.paid) {
-        showToast(data.message || "Payment is still processing. Please check Track Order in a moment.");
+        showToast(data.message || "Payment is still processing. Please refresh in a moment or check Track Order.");
         return;
       }
+
+      // Only strip URL params once payment is confirmed
+      clearReturnParams();
 
       const itemsList = Array.isArray(data.items)
         ? data.items.map((it) => ({
@@ -3392,9 +3546,9 @@
         trackingCode: String(data.tracking_id),
         name: String(data.customer_name || "Customer"),
         email: String(data.customer_email || ""),
-        mobile: "",
+        mobile: String(data.mobile_number || "—"),
         address: String(data.delivery_address || ""),
-        notes: "",
+        notes: String(data.order_notes || ""),
         payment:
           "PayMongo Instant Payment" +
           (data.gcash_reference ? " (Ref. " + data.gcash_reference + ")" : ""),
@@ -3454,11 +3608,9 @@
       const pmStatus = (params.get("paymongo_status") || "").trim().toLowerCase();
       const pmTrack = (params.get("tracking_id") || "").trim().replace(/^#/, "").toUpperCase();
       const pmSig = (params.get("sig") || "").trim();
+      const pmExp = (params.get("exp") || "").trim();
       if ((pmStatus === "success" || pmStatus === "cancelled") && /^LT-[A-Z0-9]{4,12}$/.test(pmTrack) && pmSig) {
-        if (window.history && typeof window.history.replaceState === "function") {
-          window.history.replaceState(null, "", window.location.pathname + window.location.hash);
-        }
-        await handlePayMongoReturn(pmStatus, pmTrack, pmSig);
+        await handlePayMongoReturn(pmStatus, pmTrack, pmSig, pmExp);
       }
     } catch (e) {
       /* ignore PayMongo return handling errors */

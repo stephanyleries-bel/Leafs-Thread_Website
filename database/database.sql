@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS orders (
   UNIQUE KEY uq_tracking_id (tracking_id),
   UNIQUE KEY uq_orders_idempotency (idempotency_key),
   KEY idx_orders_archived (archived_at),
+  KEY idx_orders_arch_created (archived_at, created_at, id),
+  KEY idx_orders_status_created (order_status, created_at),
   KEY idx_orders_gcash_ref (gcash_reference),
   KEY idx_orders_paymongo_sess (paymongo_session_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -82,6 +84,7 @@ CREATE TABLE IF NOT EXISTS admins (
   password_hash     VARCHAR(255)   NOT NULL,
   role              VARCHAR(50)    NOT NULL DEFAULT 'Manager',
   status            VARCHAR(20)    NOT NULL DEFAULT 'pending',
+  session_version   INT UNSIGNED   NOT NULL DEFAULT 1,
   created_at        TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uq_admin_email (email)
@@ -126,7 +129,16 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   PRIMARY KEY (id),
   KEY idx_audit_created (created_at),
   KEY idx_audit_category (category),
-  KEY idx_audit_actor (actor_id)
+  KEY idx_audit_actor (actor_id),
+  KEY idx_audit_actor_name (actor_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  bucket_key        VARCHAR(128)   NOT NULL,
+  hits              INT UNSIGNED   NOT NULL DEFAULT 1,
+  expires_at        INT UNSIGNED   NOT NULL,
+  PRIMARY KEY (bucket_key),
+  KEY idx_rate_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS admin_password_resets (

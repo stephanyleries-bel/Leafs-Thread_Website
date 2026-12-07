@@ -120,13 +120,45 @@ function lt_paymongo_request(string $method, string $path, ?array $body = null):
     return ['ok' => false, 'status' => $httpCode, 'data' => is_array($decoded) ? $decoded : null, 'error' => $errMsg];
 }
 
-function lt_paymongo_return_sig(string $trackingId): string
+function lt_paymongo_return_sig(string $trackingId, string $action = 'verify', int $exp = 0): string
 {
     $secret = lt_paymongo_secret_key();
     if ($secret === '') {
         return '';
     }
-    return hash_hmac('sha256', 'lt-pm-return:' . strtoupper(trim($trackingId)), $secret);
+    $cleanTid = strtoupper(trim($trackingId));
+    $cleanAct = strtolower(trim($action)) ?: 'verify';
+    if ($exp > 0) {
+        return hash_hmac('sha256', 'lt-pm-return-v2:' . $cleanTid . ':' . $cleanAct . ':' . $exp, $secret);
+    }
+    return hash_hmac('sha256', 'lt-pm-return:' . $cleanTid, $secret);
+}
+
+function lt_paymongo_verify_return_sig(string $trackingId, string $action, string $sig, int $exp): bool
+{
+    if ($sig === '' || $exp <= 0 || $exp < time()) {
+        return false;
+    }
+    // Cap maximum lifetime to 24 hours to prevent forged far-future expiries
+    if ($exp > time() + 86400) {
+        return false;
+    }
+    $expected = lt_paymongo_return_sig($trackingId, $action, $exp);
+    return $expected !== '' && hash_equals($expected, $sig);
+}
+
+/**
+ * Expires an active PayMongo Checkout Session so it can no longer be paid after cancellation.
+ *
+ * @return array{ok:bool, status:int, data:?array, error:string}
+ */
+function lt_paymongo_expire_checkout_session(string $sessionId): array
+{
+    $sessionId = trim($sessionId);
+    if ($sessionId === '' || !lt_paymongo_is_enabled()) {
+        return ['ok' => false, 'status' => 0, 'data' => null, 'error' => 'Invalid session or PayMongo disabled.'];
+    }
+    return lt_paymongo_request('POST', 'checkout_sessions/' . rawurlencode($sessionId) . '/expire');
 }
 
 /**
@@ -158,9 +190,11 @@ function lt_paymongo_create_checkout_session(array $order): array
     }
 
     $baseUrl    = lt_paymongo_app_base_url();
-    $sig        = lt_paymongo_return_sig($trackingId);
-    $successUrl = $baseUrl . '/pages/shop.html?paymongo_status=success&tracking_id=' . rawurlencode($trackingId) . '&sig=' . rawurlencode($sig);
-    $cancelUrl  = $baseUrl . '/pages/shop.html?paymongo_status=cancelled&tracking_id=' . rawurlencode($trackingId) . '&sig=' . rawurlencode($sig);
+    $exp        = time() + 7200; // 2-hour signed return window
+    $verifySig  = lt_paymongo_return_sig($trackingId, 'verify', $exp);
+    $cancelSig  = lt_paymongo_return_sig($trackingId, 'cancel', $exp);
+    $successUrl = $baseUrl . '/pages/shop.html?paymongo_status=success&tracking_id=' . rawurlencode($trackingId) . '&exp=' . $exp . '&sig=' . rawurlencode($verifySig);
+    $cancelUrl  = $baseUrl . '/pages/shop.html?paymongo_status=cancelled&tracking_id=' . rawurlencode($trackingId) . '&exp=' . $exp . '&sig=' . rawurlencode($cancelSig);
 
     $itemSummary = [];
     foreach (($order['items'] ?? []) as $it) {
@@ -280,14 +314,22 @@ function lt_paymongo_verify_webhook_signature(string $rawBody, string $sigHeader
 
 /**
  * Marks a PayMongo order as confirmed (idempotent) and sends confirmation email once.
+ * Validates payment method, session binding, currency, and paid amount when provided.
  *
- * @return array{confirmed:bool, already_confirmed:bool, email_sent:bool, order:?array}
+ * @return array{confirmed:bool, already_confirmed:bool, was_rejected:bool, mismatch_reason:string, email_sent:bool, order:?array}
  */
-function lt_paymongo_mark_order_paid(PDO $pdo, string $trackingId, string $paymentId = '', string $channelLabel = ''): array
-{
+function lt_paymongo_mark_order_paid(
+    PDO $pdo,
+    string $trackingId,
+    string $paymentId = '',
+    string $channelLabel = '',
+    ?string $sessionId = null,
+    ?int $paidCentavos = null,
+    ?string $currency = null
+): array {
     $pdo->beginTransaction();
     $sel = $pdo->prepare(
-        'SELECT id, tracking_id, customer_name, customer_email, delivery_address,
+        'SELECT id, tracking_id, customer_name, customer_email, mobile_number, delivery_address, order_notes,
                 items_json, total_amount, payment_method, gcash_reference, order_status,
                 voucher_code, discount_amount, shipping_voucher_code, shipping_discount_amount,
                 paymongo_session_id, paymongo_payment_id, created_at
@@ -301,18 +343,48 @@ function lt_paymongo_mark_order_paid(PDO $pdo, string $trackingId, string $payme
 
     if (!$ord) {
         $pdo->rollBack();
-        return ['confirmed' => false, 'already_confirmed' => false, 'email_sent' => false, 'order' => null];
+        return ['confirmed' => false, 'already_confirmed' => false, 'was_rejected' => false, 'mismatch_reason' => 'not_found', 'email_sent' => false, 'order' => null];
+    }
+
+    if ((string)($ord['payment_method'] ?? '') !== 'PayMongo') {
+        $pdo->rollBack();
+        lt_log_warning('PayMongo confirmation rejected: order payment_method is not PayMongo.', ['tracking_id' => $trackingId]);
+        return ['confirmed' => false, 'already_confirmed' => false, 'was_rejected' => false, 'mismatch_reason' => 'wrong_method', 'email_sent' => false, 'order' => $ord];
+    }
+
+    $storedSid = trim((string)($ord['paymongo_session_id'] ?? ''));
+    if ($sessionId !== null && $sessionId !== '' && $storedSid !== '' && !hash_equals($storedSid, $sessionId)) {
+        $pdo->rollBack();
+        lt_log_warning('PayMongo confirmation rejected: session ID mismatch.', ['tracking_id' => $trackingId]);
+        return ['confirmed' => false, 'already_confirmed' => false, 'was_rejected' => false, 'mismatch_reason' => 'session_mismatch', 'email_sent' => false, 'order' => $ord];
+    }
+
+    if ($currency !== null && $currency !== '' && strtoupper($currency) !== 'PHP') {
+        $pdo->rollBack();
+        lt_log_warning('PayMongo confirmation rejected: unexpected currency.', ['tracking_id' => $trackingId, 'currency' => $currency]);
+        return ['confirmed' => false, 'already_confirmed' => false, 'was_rejected' => false, 'mismatch_reason' => 'currency_mismatch', 'email_sent' => false, 'order' => $ord];
+    }
+
+    $expectedCentavos = (int)round(((float)$ord['total_amount']) * 100);
+    if ($paidCentavos !== null && $paidCentavos < $expectedCentavos) {
+        $pdo->rollBack();
+        lt_log_warning('PayMongo confirmation rejected: paid amount less than order total.', [
+            'tracking_id' => $trackingId,
+            'paid'        => $paidCentavos,
+            'expected'    => $expectedCentavos,
+        ]);
+        return ['confirmed' => false, 'already_confirmed' => false, 'was_rejected' => false, 'mismatch_reason' => 'amount_mismatch', 'email_sent' => false, 'order' => $ord];
     }
 
     $curStatus = (string)($ord['order_status'] ?? '');
     if ($curStatus === 'confirmed' || $curStatus === 'shipped' || $curStatus === 'delivered') {
         $pdo->commit();
-        return ['confirmed' => true, 'already_confirmed' => true, 'email_sent' => false, 'order' => $ord];
+        return ['confirmed' => true, 'already_confirmed' => true, 'was_rejected' => false, 'mismatch_reason' => '', 'email_sent' => false, 'order' => $ord];
     }
 
     if ($curStatus === 'rejected') {
         $pdo->rollBack();
-        return ['confirmed' => false, 'already_confirmed' => false, 'email_sent' => false, 'order' => $ord];
+        return ['confirmed' => false, 'already_confirmed' => false, 'was_rejected' => true, 'mismatch_reason' => 'order_rejected', 'email_sent' => false, 'order' => $ord];
     }
 
     $note = 'Payment verified automatically via PayMongo' . ($channelLabel !== '' ? ' (' . strtoupper($channelLabel) . ')' : '') . '.';
@@ -383,6 +455,6 @@ function lt_paymongo_mark_order_paid(PDO $pdo, string $trackingId, string $payme
         }
     }
 
-    return ['confirmed' => true, 'already_confirmed' => false, 'email_sent' => $emailSent, 'order' => $ord];
+    return ['confirmed' => true, 'already_confirmed' => false, 'was_rejected' => false, 'mismatch_reason' => '', 'email_sent' => $emailSent, 'order' => $ord];
 }
 

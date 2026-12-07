@@ -18,6 +18,11 @@ if (empty($_SESSION['admin_id'])) {
     exit;
 }
 
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+$csrfToken = (string)$_SESSION['csrf_token'];
+
 $adminId       = (int)$_SESSION['admin_id'];
 $adminName     = (string)($_SESSION['admin_name'] ?? 'Manager');
 $adminEmail    = (string)($_SESSION['admin_email'] ?? '');
@@ -29,6 +34,7 @@ $CATEGORY_LABELS = [
     'products' => 'Products',
     'orders'   => 'Orders',
     'vouchers' => 'Vouchers',
+    'reviews'  => 'Reviews',
     'settings' => 'Settings',
     'managers' => 'Managers',
 ];
@@ -49,9 +55,9 @@ if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
 }
 
 $allowedPerPage = [10, 25, 50, 100];
-$perPage = (int)($_GET['per_page'] ?? 25);
+$perPage = (int)($_GET['per_page'] ?? 10);
 if (!in_array($perPage, $allowedPerPage, true)) {
-    $perPage = 25;
+    $perPage = 10;
 }
 $page   = max(1, (int)($_GET['page'] ?? 1));
 $export = trim((string)($_GET['export'] ?? ''));
@@ -67,12 +73,14 @@ try {
     $pdo = get_db(false);
     ensure_portal_tables($pdo);
 
-    // Verify current session manager is still approved
-    $meStmt = $pdo->prepare('SELECT id, full_name, email, role, status FROM admins WHERE id = :id LIMIT 1');
+    // Verify current session manager is still approved and session version matches
+    $meStmt = $pdo->prepare('SELECT id, full_name, email, role, status, session_version FROM admins WHERE id = :id LIMIT 1');
     $meStmt->execute([':id' => $adminId]);
     $currentAdmin = $meStmt->fetch();
 
-    if (!$currentAdmin || ($currentAdmin['status'] ?? '') !== 'approved') {
+    $sessVer = (int)($_SESSION['admin_session_version'] ?? 0);
+    $dbVer   = (int)($currentAdmin['session_version'] ?? 1);
+    if (!$currentAdmin || ($currentAdmin['status'] ?? '') !== 'approved' || ($sessVer > 0 && $sessVer !== $dbVer)) {
         $_SESSION = [];
         session_destroy();
         header('Location: admin-auth.php?mode=login&revoked=1');
@@ -107,13 +115,12 @@ try {
     }
     if ($q !== '') {
         $like = '%' . $q . '%';
-        $where[] = '(actor_name LIKE :q1 OR actor_email LIKE :q2 OR action LIKE :q3 OR target_id LIKE :q4 OR details LIKE :q5 OR ip_address LIKE :q6)';
+        $where[] = '(actor_name LIKE :q1 OR actor_email LIKE :q2 OR action LIKE :q3 OR target_id LIKE :q4 OR details LIKE :q5)';
         $params[':q1'] = $like;
         $params[':q2'] = $like;
         $params[':q3'] = $like;
         $params[':q4'] = $like;
         $params[':q5'] = $like;
-        $params[':q6'] = $like;
     }
 
     $whereSql = $where !== [] ? ('WHERE ' . implode(' AND ', $where)) : '';
@@ -128,7 +135,6 @@ try {
              LIMIT 5000"
         );
         $csvStmt->execute($params);
-        $csvRows = $csvStmt->fetchAll();
 
         $csvSafe = static function ($val): string {
             $s = (string)($val ?? '');
@@ -147,7 +153,7 @@ try {
         if ($out !== false) {
             fwrite($out, "\xEF\xBB\xBF"); // UTF-8 BOM for Excel (preserves ₱)
             fputcsv($out, ['ID', 'Date & Time', 'Actor', 'Email', 'Role', 'Category', 'Action', 'Target Type', 'Target ID', 'Details']);
-            foreach ($csvRows as $r) {
+            while (($r = $csvStmt->fetch()) !== false) {
                 $tsRaw = (string)($r['created_at'] ?? '');
                 $tsFmt = ($tsRaw !== '' && strtotime($tsRaw) !== false)
                     ? date('M j, Y g:i A', strtotime($tsRaw))
@@ -381,22 +387,24 @@ if ($adminInitials === '') {
 
             <div class="admin-account-divider" role="separator"></div>
 
-            <a
-              href="admin-logout.php"
-              class="admin-account-item admin-account-item-danger"
-              role="menuitem"
+            <form
+              method="POST"
+              action="admin-logout.php"
               data-confirm-title="Log Out?"
               data-confirm="Are you sure you want to log out of the Manager Portal?"
               data-confirm-ok="Log Out"
               data-confirm-variant="danger"
             >
-              <svg class="admin-account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-                <polyline points="16 17 21 12 16 7"></polyline>
-                <line x1="21" y1="12" x2="9" y2="12"></line>
-              </svg>
-              <span>Log Out</span>
-            </a>
+              <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+              <button type="submit" class="admin-account-item admin-account-item-danger" role="menuitem" style="width:100%;background:none;border:0;text-align:left;cursor:pointer;">
+                <svg class="admin-account-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                  <polyline points="16 17 21 12 16 7"></polyline>
+                  <line x1="21" y1="12" x2="9" y2="12"></line>
+                </svg>
+                <span>Log Out</span>
+              </button>
+            </form>
           </div>
         </div>
       </div>
@@ -562,6 +570,7 @@ if ($adminInitials === '') {
           </div>
         <?php endif; ?>
 
+        <?php if ($totalFiltered > 10): ?>
         <nav class="audit-pagination" aria-label="Audit logs pagination">
           <div class="audit-pagination-meta">
             <span class="audit-page-info">
@@ -613,6 +622,7 @@ if ($adminInitials === '') {
             <?php endif; ?>
           </div>
         </nav>
+        <?php endif; ?>
       </section>
 
     </div>

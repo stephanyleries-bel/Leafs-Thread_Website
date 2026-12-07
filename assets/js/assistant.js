@@ -349,7 +349,10 @@
     }
 
     fab.addEventListener("click", () => setOpen(!isOpen));
-    closeBtn.addEventListener("click", () => setOpen(false));
+    closeBtn.addEventListener("click", () => {
+      setOpen(false);
+      fab.focus();
+    });
 
     resetBtn.addEventListener("click", () => {
       if (isSending) return;

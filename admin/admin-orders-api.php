@@ -49,12 +49,14 @@ try {
     ensure_portal_tables($pdo);
     expire_stale_pending_orders($pdo);
 
-    // Verify current manager is still approved
-    $meStmt = $pdo->prepare('SELECT id, full_name, email, role, status FROM admins WHERE id = :id LIMIT 1');
+    // Verify current manager is still approved and session version matches
+    $meStmt = $pdo->prepare('SELECT id, full_name, email, role, status, session_version FROM admins WHERE id = :id LIMIT 1');
     $meStmt->execute([':id' => $adminId]);
     $currentAdmin = $meStmt->fetch();
 
-    if (!$currentAdmin || ($currentAdmin['status'] ?? '') !== 'approved') {
+    $sessVer = (int)($_SESSION['admin_session_version'] ?? 0);
+    $dbVer   = (int)($currentAdmin['session_version'] ?? 1);
+    if (!$currentAdmin || ($currentAdmin['status'] ?? '') !== 'approved' || ($sessVer > 0 && $sessVer !== $dbVer)) {
         $_SESSION = [];
         session_destroy();
         orders_api_respond(401, [
@@ -399,7 +401,7 @@ try {
 
             $pdo->beginTransaction();
             $selOrd = $pdo->prepare(
-                'SELECT id, tracking_id, customer_name, total_amount, payment_method, order_status
+                'SELECT id, tracking_id, customer_name, total_amount, payment_method, order_status, archived_at, payment_receipt
                  FROM orders
                  WHERE id = :id
                  FOR UPDATE'
@@ -428,9 +430,27 @@ try {
                 ]);
             }
 
+            if (empty($ordRow['archived_at'])) {
+                $pdo->rollBack();
+                orders_api_respond(409, [
+                    'success' => false,
+                    'message' => 'Only archived rejected orders can be permanently deleted. Please archive the order first.',
+                ]);
+            }
+
+            $receiptToDelete = trim((string)($ordRow['payment_receipt'] ?? ''));
+
             $delStmt = $pdo->prepare('DELETE FROM orders WHERE id = :id');
             $delStmt->execute([':id' => $orderId]);
             $pdo->commit();
+
+            // Clean up orphaned customer receipt screenshot from private storage
+            if ($receiptToDelete !== '' && preg_match('/^rcpt_[A-Za-z0-9_]+\.(jpg|png|webp)$/', $receiptToDelete)) {
+                $rcptPath = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'receipts' . DIRECTORY_SEPARATOR . $receiptToDelete;
+                if (is_file($rcptPath)) {
+                    @unlink($rcptPath);
+                }
+            }
 
             $trackingId = (string)$ordRow['tracking_id'];
             $actionMessage = 'Order #' . $trackingId . ' has been deleted.';
@@ -467,7 +487,7 @@ try {
             COUNT(*) AS total_orders,
             COALESCE(SUM(CASE WHEN archived_at IS NULL THEN 1 ELSE 0 END), 0) AS active_count,
             COALESCE(SUM(CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS archived_count,
-            COALESCE(SUM(CASE WHEN COALESCE(order_status, "") <> "rejected" THEN total_amount ELSE 0 END), 0) AS total_revenue,
+            COALESCE(SUM(CASE WHEN order_status IN ("confirmed", "shipped", "delivered") THEN total_amount ELSE 0 END), 0) AS total_revenue,
             COALESCE(SUM(CASE WHEN payment_method = "COD" THEN 1 ELSE 0 END), 0) AS cod_count,
             COALESCE(SUM(CASE WHEN payment_method <> "COD" THEN 1 ELSE 0 END), 0) AS online_count,
             COALESCE(MAX(id), 0) AS latest_order_id

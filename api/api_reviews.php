@@ -70,6 +70,11 @@ try {
         $rawTrack = trim((string)($_GET['tracking_id'] ?? ''));
 
         if ($rawTrack !== '') {
+            $rlTrack = check_rate_limit($pdo, 'reviews_track_lookup', 30, 600);
+            if (!$rlTrack['allowed']) {
+                header('Retry-After: ' . $rlTrack['retry_after']);
+                reviews_respond(429, ['success' => false, 'message' => 'Too many requests. Please wait a moment and try again.']);
+            }
             $cleanTrack = strtoupper(ltrim($rawTrack, '# '));
             if (!preg_match('/^LT-[A-Z0-9]{4,12}$/', $cleanTrack)) {
                 reviews_respond(422, ['success' => false, 'message' => 'Invalid Tracking ID.']);
@@ -93,15 +98,28 @@ try {
         }
 
         if ($sku !== '') {
-            $summary = get_product_summary($pdo, $sku);
+            $summary    = get_product_summary($pdo, $sku);
+            $totalRevs  = (int)$summary['review_count'];
+            $perPage    = isset($_GET['per_page']) && is_numeric($_GET['per_page'])
+                ? max(1, min(50, (int)$_GET['per_page']))
+                : 10;
+            $totalPages = max(1, (int)ceil($totalRevs / $perPage));
+            $page       = isset($_GET['page']) && is_numeric($_GET['page'])
+                ? max(1, min($totalPages, (int)$_GET['page']))
+                : 1;
+            $offset     = ($page - 1) * $perPage;
+
             $stmt = $pdo->prepare(
                 'SELECT id, customer_name, rating, COALESCE(comment, "") AS comment, created_at
                  FROM product_reviews
                  WHERE product_sku = :sku
                  ORDER BY created_at DESC, id DESC
-                 LIMIT 50'
+                 LIMIT :lim OFFSET :off'
             );
-            $stmt->execute([':sku' => $sku]);
+            $stmt->bindValue(':sku', $sku, PDO::PARAM_STR);
+            $stmt->bindValue(':lim', $perPage, PDO::PARAM_INT);
+            $stmt->bindValue(':off', $offset, PDO::PARAM_INT);
+            $stmt->execute();
             $reviews = array_map(static function (array $row): array {
                 return [
                     'id'            => (int)$row['id'],
@@ -113,10 +131,16 @@ try {
             }, $stmt->fetchAll());
 
             reviews_respond(200, [
-                'success' => true,
-                'sku'     => $sku,
-                'summary' => $summary,
-                'reviews' => $reviews,
+                'success'    => true,
+                'sku'        => $sku,
+                'summary'    => $summary,
+                'reviews'    => $reviews,
+                'pagination' => [
+                    'page'        => $page,
+                    'per_page'    => $perPage,
+                    'total'       => $totalRevs,
+                    'total_pages' => $totalPages,
+                ],
             ]);
         }
 
@@ -173,10 +197,19 @@ try {
             reviews_respond(422, ['success' => false, 'message' => 'Please select a star rating from 1 to 5.']);
         }
         if ($contactVerify === '' || mb_strlen($contactVerify) > 190) {
-            reviews_respond(422, ['success' => false, 'message' => 'Please enter your order email or the last 4 digits of your mobile number to verify ownership.']);
+            reviews_respond(422, ['success' => false, 'message' => 'Please enter the full email address or full mobile number used on your order to verify ownership.']);
         }
         if (mb_strlen($comment) > 1000) {
             $comment = mb_substr($comment, 0, 1000);
+        }
+
+        $rlPerOrder = check_rate_limit($pdo, 'submit_review_order', 10, 600, $trackingId);
+        if (!$rlPerOrder['allowed']) {
+            header('Retry-After: ' . $rlPerOrder['retry_after']);
+            reviews_respond(429, [
+                'success' => false,
+                'message' => 'Too many verification attempts for this order. Please wait a few minutes and try again.',
+            ]);
         }
 
         // Verify order exists and is not rejected
@@ -196,28 +229,23 @@ try {
             ]);
         }
 
-        // Verify reviewer owns this order (matches order email or mobile number / last 4 digits)
+        // Verify reviewer owns this order (matches full order email or full normalized mobile number)
         $orderEmail  = strtolower(trim((string)($order['customer_email'] ?? '')));
-        $orderDigits = preg_replace('/\D/', '', (string)($order['mobile_number'] ?? '')) ?? '';
+        $orderNorm   = normalize_phone_number((string)($order['mobile_number'] ?? ''), false);
         $inputLower  = strtolower($contactVerify);
         $inputDigits = preg_replace('/\D/', '', $contactVerify) ?? '';
 
         $emailMatches  = ($orderEmail !== '' && hash_equals($orderEmail, $inputLower));
         $mobileMatches = false;
-        if ($orderDigits !== '' && strlen($inputDigits) >= 4) {
-            if (strlen($inputDigits) === 4) {
-                $mobileMatches = hash_equals(substr($orderDigits, -4), $inputDigits);
-            } else {
-                $orderNorm = normalize_phone_number((string)($order['mobile_number'] ?? ''), false);
-                $inputNorm = normalize_phone_number($contactVerify, false);
-                $mobileMatches = hash_equals($orderNorm, $inputNorm) || str_ends_with($orderDigits, $inputDigits);
-            }
+        if ($orderNorm !== '' && strlen($inputDigits) >= 7) {
+            $inputNorm = normalize_phone_number($contactVerify, false);
+            $mobileMatches = ($inputNorm !== '' && hash_equals($orderNorm, $inputNorm));
         }
 
         if (!$emailMatches && !$mobileMatches) {
             reviews_respond(403, [
                 'success' => false,
-                'message' => 'Verification failed. Enter the email address or last 4 digits of the mobile number used on order #' . $trackingId . '.',
+                'message' => 'Verification failed. Enter the full email address or full mobile number used on order #' . $trackingId . '.',
             ]);
         }
 
@@ -275,13 +303,23 @@ try {
             'INSERT INTO product_reviews (tracking_id, product_sku, customer_name, rating, comment)
              VALUES (:tid, :sku, :name, :rating, :comment)'
         );
-        $ins->execute([
-            ':tid'     => $trackingId,
-            ':sku'     => $productSku,
-            ':name'    => $customerName,
-            ':rating'  => $rating,
-            ':comment' => $comment !== '' ? $comment : null,
-        ]);
+        try {
+            $ins->execute([
+                ':tid'     => $trackingId,
+                ':sku'     => $productSku,
+                ':name'    => $customerName,
+                ':rating'  => $rating,
+                ':comment' => $comment !== '' ? $comment : null,
+            ]);
+        } catch (PDOException $dupEx) {
+            if ((string)$dupEx->getCode() === '23000') {
+                reviews_respond(409, [
+                    'success' => false,
+                    'message' => 'You have already reviewed this product for order #' . $trackingId . '.',
+                ]);
+            }
+            throw $dupEx;
+        }
 
         $newId = (int)$pdo->lastInsertId();
         $summary = get_product_summary($pdo, $productSku);

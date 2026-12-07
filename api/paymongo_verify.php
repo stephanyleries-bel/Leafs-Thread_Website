@@ -24,21 +24,38 @@ function pm_verify_respond(int $status, array $payload): void
     exit;
 }
 
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
+$method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if (!in_array($method, ['GET', 'POST'], true)) {
+    header('Allow: GET, POST');
     pm_verify_respond(405, ['success' => false, 'message' => 'Method not allowed.']);
 }
 
-$trackingId = strtoupper(ltrim(trim((string)($_GET['tracking_id'] ?? '')), '# '));
-$sig        = trim((string)($_GET['sig'] ?? ''));
-$action     = strtolower(trim((string)($_GET['action'] ?? 'verify')));
+$input = $method === 'POST' ? (json_decode((string)file_get_contents('php://input'), true) ?: $_POST) : $_GET;
+if (!is_array($input)) {
+    $input = [];
+}
+
+$trackingId = strtoupper(ltrim(trim((string)($input['tracking_id'] ?? '')), '# '));
+$sig        = trim((string)($input['sig'] ?? ''));
+$exp        = isset($input['exp']) && is_numeric($input['exp']) ? (int)$input['exp'] : 0;
+$action     = strtolower(trim((string)($input['action'] ?? ($method === 'POST' ? 'cancel' : 'verify'))));
+
+if (!in_array($action, ['verify', 'cancel'], true)) {
+    pm_verify_respond(400, ['success' => false, 'message' => 'Invalid action.']);
+}
+
+// State-mutating cancellation must use POST (never GET)
+if ($action === 'cancel' && $method !== 'POST') {
+    header('Allow: POST');
+    pm_verify_respond(405, ['success' => false, 'message' => 'Cancellation must be submitted via POST.']);
+}
 
 if ($trackingId === '' || !preg_match('/^LT-[A-Z0-9]{4,12}$/', $trackingId)) {
     pm_verify_respond(422, ['success' => false, 'message' => 'Invalid tracking ID.']);
 }
 
-$expectedSig = lt_paymongo_return_sig($trackingId);
-if ($expectedSig === '' || $sig === '' || !hash_equals($expectedSig, $sig)) {
-    pm_verify_respond(403, ['success' => false, 'message' => 'Invalid or missing verification signature.']);
+if (!lt_paymongo_verify_return_sig($trackingId, $action, $sig, $exp)) {
+    pm_verify_respond(403, ['success' => false, 'message' => 'Verification link is invalid or has expired. Please use Order Tracking with your Tracking ID.']);
 }
 
 try {
@@ -51,7 +68,7 @@ try {
     }
 
     $sel = $pdo->prepare(
-        'SELECT id, tracking_id, customer_name, customer_email, delivery_address,
+        'SELECT id, tracking_id, customer_name, customer_email, mobile_number, delivery_address, order_notes,
                 items_json, total_amount, payment_method, gcash_reference, order_status,
                 voucher_code, discount_amount, shipping_voucher_code, shipping_discount_amount,
                 paymongo_session_id, paymongo_payment_id, created_at
@@ -69,9 +86,48 @@ try {
     $curStatus = (string)($ord['order_status'] ?? '');
     $sessionId = trim((string)($ord['paymongo_session_id'] ?? ''));
 
-    // Handle explicit cancellation on return from PayMongo (only if still pending_payment)
+    // Handle explicit cancellation on return from PayMongo (only if still pending_payment and unpaid on PayMongo)
     if ($action === 'cancel') {
         if ($curStatus === 'pending_payment') {
+            // Confirm with PayMongo that the session was NOT already paid before cancelling
+            if ($sessionId !== '' && lt_paymongo_is_enabled()) {
+                $checkRes = lt_paymongo_request('GET', 'checkout_sessions/' . rawurlencode($sessionId));
+                if ($checkRes['ok'] && is_array($checkRes['data'])) {
+                    $cAttrs    = $checkRes['data']['data']['attributes'] ?? [];
+                    $cPayments = is_array($cAttrs['payments'] ?? null) ? $cAttrs['payments'] : [];
+                    $cPiStatus = strtolower((string)($cAttrs['payment_intent']['attributes']['status'] ?? ''));
+                    $alreadyPaid = ($cPiStatus === 'succeeded');
+                    $paidPid = '';
+                    $paidChan = '';
+                    $paidAmt = null;
+                    $paidCur = null;
+                    foreach ($cPayments as $cp) {
+                        if (strtolower((string)($cp['attributes']['status'] ?? '')) === 'paid') {
+                            $alreadyPaid = true;
+                            $paidPid  = (string)($cp['id'] ?? '');
+                            $paidChan = (string)($cp['attributes']['source']['type'] ?? '');
+                            $paidAmt  = isset($cp['attributes']['amount']) ? (int)$cp['attributes']['amount'] : null;
+                            $paidCur  = isset($cp['attributes']['currency']) ? (string)$cp['attributes']['currency'] : null;
+                            break;
+                        }
+                    }
+                    if ($alreadyPaid) {
+                        $mark = lt_paymongo_mark_order_paid($pdo, $trackingId, $paidPid, $paidChan, $sessionId, $paidAmt, $paidCur);
+                        if ($mark['confirmed'] && is_array($mark['order'])) {
+                            pm_verify_respond(200, [
+                                'success'     => true,
+                                'paid'        => true,
+                                'status'      => 'confirmed',
+                                'tracking_id' => $trackingId,
+                                'message'     => 'Your payment was already completed and your order is confirmed.',
+                            ]);
+                        }
+                    }
+                }
+                // Expire the hosted PayMongo session so it cannot be paid later
+                lt_paymongo_expire_checkout_session($sessionId);
+            }
+
             $pdo->beginTransaction();
             $lock = $pdo->prepare(
                 'SELECT id, order_status, items_json, voucher_code, shipping_voucher_code
@@ -135,7 +191,9 @@ try {
             'order_status'             => (string)$row['order_status'],
             'customer_name'            => (string)$row['customer_name'],
             'customer_email'           => (string)($row['customer_email'] ?? ''),
+            'mobile_number'            => (string)($row['mobile_number'] ?? ''),
             'delivery_address'         => (string)($row['delivery_address'] ?? ''),
+            'order_notes'              => (string)($row['order_notes'] ?? ''),
             'payment_method'           => (string)($row['payment_method'] ?? 'PayMongo'),
             'gcash_reference'          => (string)($row['gcash_reference'] ?? ''),
             'items'                    => is_array($decoded['items'] ?? null) ? $decoded['items'] : [],
@@ -184,6 +242,8 @@ try {
     $isPaid       = ($piStatus === 'succeeded');
     $paymentId    = '';
     $channelLabel = '';
+    $paidCentavos = isset($attrs['payment_intent']['attributes']['amount']) ? (int)$attrs['payment_intent']['attributes']['amount'] : null;
+    $paidCurrency = isset($attrs['payment_intent']['attributes']['currency']) ? (string)$attrs['payment_intent']['attributes']['currency'] : null;
 
     foreach ($payments as $p) {
         $pStatus = strtolower((string)($p['attributes']['status'] ?? ''));
@@ -191,6 +251,12 @@ try {
             $isPaid       = true;
             $paymentId    = (string)($p['id'] ?? '');
             $channelLabel = (string)($p['attributes']['source']['type'] ?? '');
+            if (isset($p['attributes']['amount']) && is_numeric($p['attributes']['amount'])) {
+                $paidCentavos = (int)$p['attributes']['amount'];
+            }
+            if (!empty($p['attributes']['currency'])) {
+                $paidCurrency = (string)$p['attributes']['currency'];
+            }
             break;
         }
     }
@@ -204,7 +270,7 @@ try {
         ]);
     }
 
-    $mark = lt_paymongo_mark_order_paid($pdo, $trackingId, $paymentId, $channelLabel);
+    $mark = lt_paymongo_mark_order_paid($pdo, $trackingId, $paymentId, $channelLabel, $sessionId, $paidCentavos, $paidCurrency);
     if (!$mark['confirmed'] || !is_array($mark['order'])) {
         pm_verify_respond(409, [
             'success' => false,
