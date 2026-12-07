@@ -34,6 +34,10 @@ try {
     /* keep default shipping fees if DB is temporarily offline */
 }
 
+$paymongoSecret  = trim(env('PAYMONGO_SECRET_KEY', ''));
+$paymongoEnabled = ($paymongoSecret !== '' && (str_starts_with($paymongoSecret, 'sk_test_') || str_starts_with($paymongoSecret, 'sk_live_')));
+$paymongoMode    = str_starts_with($paymongoSecret, 'sk_live_') ? 'live' : 'test';
+
 echo json_encode([
     'success'            => true,
     'gcash_account_name' => env('GCASH_ACCOUNT_NAME', 'Leafs & Thread Apparel'),
@@ -42,5 +46,7 @@ echo json_encode([
     'shipping_fee_ph'    => $shippingSettings['shipping_fee_ph'],
     'shipping_fee_intl'  => $shippingSettings['shipping_fee_intl'],
     'free_shipping_min'  => $shippingSettings['free_shipping_min'],
+    'paymongo_enabled'   => $paymongoEnabled,
+    'paymongo_mode'      => $paymongoMode,
 ], JSON_UNESCAPED_UNICODE);
 

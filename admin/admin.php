@@ -1922,11 +1922,12 @@ if ($adminInitials === '') {
                         $ordStatus = (($o['payment_method'] ?? '') === 'COD') ? 'confirmed' : 'pending_verification';
                     }
                     $statusMeta = [
-                        'pending_verification' => ['label' => 'Pending Payment',  'cls' => 'status-pending'],
-                        'confirmed'            => ['label' => 'Payment Verified', 'cls' => 'status-approved'],
-                        'shipped'              => ['label' => 'Shipped',          'cls' => 'status-shipped'],
-                        'delivered'            => ['label' => 'Delivered',        'cls' => 'status-approved'],
-                        'rejected'             => ['label' => 'Rejected',         'cls' => 'status-rejected'],
+                        'pending_verification' => ['label' => 'Pending Payment',    'cls' => 'status-pending'],
+                        'pending_payment'      => ['label' => 'Awaiting PayMongo',  'cls' => 'status-pending'],
+                        'confirmed'            => ['label' => 'Payment Verified',   'cls' => 'status-approved'],
+                        'shipped'              => ['label' => 'Shipped',            'cls' => 'status-shipped'],
+                        'delivered'            => ['label' => 'Delivered',          'cls' => 'status-approved'],
+                        'rejected'             => ['label' => 'Rejected',           'cls' => 'status-rejected'],
                     ];
                     $sInfo = $statusMeta[$ordStatus] ?? ['label' => ucfirst($ordStatus), 'cls' => 'status-pending'];
                   ?>
@@ -1958,6 +1959,18 @@ if ($adminInitials === '') {
                       <span class="mini-pill"><?= h((string)$o['payment_method']) ?></span>
                       <?php if (!empty($o['gcash_reference'])): ?>
                         <div class="table-sub">Ref: <strong><?= h((string)$o['gcash_reference']) ?></strong></div>
+                      <?php endif; ?>
+                      <?php if (!empty($o['payment_receipt'])): ?>
+                        <div class="table-sub" style="margin-top:0.3rem;">
+                          <button
+                            type="button"
+                            class="btn-view-receipt"
+                            data-view-receipt="view-receipt.php?order_id=<?= (int)$o['id'] ?>"
+                            data-receipt-tracking="#<?= h((string)$o['tracking_id']) ?>"
+                            data-receipt-ref="<?= h((string)($o['gcash_reference'] ?? '—')) ?>"
+                            data-receipt-total="<?= h(peso((float)$o['total_amount'])) ?>"
+                          >View Receipt</button>
+                        </div>
                       <?php endif; ?>
                     </td>
                     <td data-label="Total">
@@ -2737,11 +2750,12 @@ if ($adminInitials === '') {
         let isMutatingOrder = false;
 
         const STATUS_META = {
-          pending_verification: { label: 'Pending Payment', cls: 'status-pending' },
-          confirmed:            { label: 'Payment Verified', cls: 'status-approved' },
-          shipped:              { label: 'Shipped', cls: 'status-shipped' },
-          delivered:            { label: 'Delivered', cls: 'status-approved' },
-          rejected:             { label: 'Rejected', cls: 'status-rejected' },
+          pending_verification: { label: 'Pending Payment',   cls: 'status-pending' },
+          pending_payment:      { label: 'Awaiting PayMongo', cls: 'status-pending' },
+          confirmed:            { label: 'Payment Verified',  cls: 'status-approved' },
+          shipped:              { label: 'Shipped',           cls: 'status-shipped' },
+          delivered:            { label: 'Delivered',         cls: 'status-approved' },
+          rejected:             { label: 'Rejected',          cls: 'status-rejected' },
         };
 
         function escHtml(str) {
@@ -2790,7 +2804,7 @@ if ($adminInitials === '') {
             );
           }
 
-          if (st === 'pending_verification') {
+          if (st === 'pending_verification' || st === 'pending_payment') {
             return (
               '<button type="button" class="btn-approve" data-order-action="update_order_status" data-order-id="' + id + '" data-tracking-id="' + tid + '" data-new-status="confirmed">Accept Payment</button>' +
               '<button type="button" class="btn-reject" data-order-action="update_order_status" data-order-id="' + id + '" data-tracking-id="' + tid + '" data-new-status="rejected" data-reject-mode="reject">Reject</button>'
@@ -2829,6 +2843,10 @@ if ($adminInitials === '') {
 
           const refHtml = o.gcash_reference
             ? '<div class="table-sub">Ref: <strong>' + escHtml(o.gcash_reference) + '</strong></div>'
+            : '';
+
+          const receiptBtnHtml = o.has_receipt && o.receipt_url
+            ? '<div class="table-sub" style="margin-top:0.3rem;"><button type="button" class="btn-view-receipt" data-view-receipt="' + escHtml(o.receipt_url) + '" data-receipt-tracking="#' + escHtml(o.tracking_id) + '" data-receipt-ref="' + escHtml(o.gcash_reference || '—') + '" data-receipt-total="' + escHtml(formatPeso(o.total_amount)) + '">View Receipt</button></div>'
             : '';
 
           let voucherHtml = '';
@@ -2875,6 +2893,7 @@ if ($adminInitials === '') {
               '<td data-label="Payment">' +
                 '<span class="mini-pill">' + escHtml(o.payment_method) + '</span>' +
                 refHtml +
+                receiptBtnHtml +
               '</td>' +
               '<td data-label="Total">' +
                 '<strong>' + escHtml(formatPeso(o.total_amount)) + '</strong>' +
@@ -3276,8 +3295,72 @@ if ($adminInitials === '') {
           }
         });
       }
+
+      // Manager Payment Receipt Lightbox
+      const receiptModal = document.getElementById('adminReceiptModal');
+      const receiptImg = document.getElementById('adminReceiptImg');
+      const receiptMeta = document.getElementById('adminReceiptMeta');
+      const receiptOpenFull = document.getElementById('adminReceiptOpenFull');
+      const closeReceiptBtn = document.getElementById('closeAdminReceiptModal');
+
+      function openAdminReceipt(url, tracking, refNo, total) {
+        if (!receiptModal || !receiptImg) return;
+        receiptImg.src = url;
+        if (receiptMeta) {
+          receiptMeta.textContent = tracking + ' · Ref: ' + refNo + ' · Total: ' + total;
+        }
+        if (receiptOpenFull) receiptOpenFull.href = url;
+        receiptModal.hidden = false;
+        if (closeReceiptBtn) closeReceiptBtn.focus();
+      }
+
+      function closeAdminReceipt() {
+        if (!receiptModal || receiptModal.hidden) return;
+        receiptModal.hidden = true;
+        if (receiptImg) receiptImg.removeAttribute('src');
+      }
+
+      document.addEventListener('click', function (e) {
+        const btn = e.target.closest('button[data-view-receipt]');
+        if (!btn) return;
+        openAdminReceipt(
+          btn.getAttribute('data-view-receipt') || '',
+          btn.getAttribute('data-receipt-tracking') || '',
+          btn.getAttribute('data-receipt-ref') || '—',
+          btn.getAttribute('data-receipt-total') || ''
+        );
+      });
+
+      if (closeReceiptBtn) closeReceiptBtn.addEventListener('click', closeAdminReceipt);
+      if (receiptModal) {
+        receiptModal.addEventListener('click', function (e) {
+          if (e.target === receiptModal) closeAdminReceipt();
+        });
+      }
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closeAdminReceipt();
+      });
     })();
   </script>
+
+  <!-- Manager Payment Receipt Lightbox -->
+  <div class="admin-receipt-modal" id="adminReceiptModal" role="dialog" aria-modal="true" aria-labelledby="adminReceiptTitle" hidden>
+    <div class="admin-receipt-dialog">
+      <div class="admin-receipt-header">
+        <div>
+          <h3 id="adminReceiptTitle">Payment Receipt Screenshot</h3>
+          <p id="adminReceiptMeta" class="table-sub"></p>
+        </div>
+        <button type="button" class="icon-btn" id="closeAdminReceiptModal" aria-label="Close receipt preview">&times;</button>
+      </div>
+      <div class="admin-receipt-body">
+        <img id="adminReceiptImg" alt="Customer uploaded payment receipt">
+      </div>
+      <div class="admin-receipt-footer">
+        <a id="adminReceiptOpenFull" href="#" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Open Full Image</a>
+      </div>
+    </div>
+  </div>
   <script src="../assets/js/assistant.js" data-api-url="../api/assistant.php" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js" defer></script>
   <script src="../assets/js/sienna-enhancements.js" defer></script>

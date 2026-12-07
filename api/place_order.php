@@ -13,6 +13,7 @@ header('X-Content-Type-Options: nosniff');
 
 require_once dirname(__DIR__) . '/config/db.php';
 require_once dirname(__DIR__) . '/config/mailer.php';
+require_once dirname(__DIR__) . '/config/paymongo.php';
 
 /* ---------- Helpers ---------- */
 function respond(int $status, array $payload): void
@@ -35,15 +36,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     respond(405, ['success' => false, 'message' => 'Method not allowed. Use POST.']);
 }
 
-/* ---------- Parse JSON body ---------- */
-$raw = file_get_contents('php://input');
-if (is_string($raw) && strlen($raw) > 65536) {
-    respond(413, ['success' => false, 'message' => 'Request payload is too large.']);
-}
-$data = json_decode($raw ?: '', true);
+/* ---------- Parse JSON or multipart/form-data body ---------- */
+$contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
+$isMultipart = str_contains($contentType, 'multipart/form-data');
 
-if (!is_array($data)) {
-    respond(400, ['success' => false, 'message' => 'Invalid JSON request body.']);
+if ($isMultipart) {
+    $data = $_POST;
+} else {
+    $raw = file_get_contents('php://input');
+    if (is_string($raw) && strlen($raw) > 65536) {
+        respond(413, ['success' => false, 'message' => 'Request payload is too large.']);
+    }
+    $data = json_decode($raw ?: '', true);
+    if (!is_array($data)) {
+        respond(400, ['success' => false, 'message' => 'Invalid JSON request body.']);
+    }
 }
 
 /* ---------- Server-side product catalogue (source of truth for prices & stock) ---------- */
@@ -137,8 +144,8 @@ $clientTotal         = $data['total_amount'] ?? null;
 if ($idempotencyKey !== null) {
     try {
         $idemStmt = $pdo->prepare(
-            'SELECT tracking_id, order_status, items_json, total_amount, voucher_code, discount_amount,
-                    shipping_voucher_code, shipping_discount_amount, created_at
+            'SELECT tracking_id, payment_method, paymongo_session_id, order_status, items_json, total_amount,
+                    voucher_code, discount_amount, shipping_voucher_code, shipping_discount_amount, created_at
              FROM orders
              WHERE idempotency_key = :ikey
              LIMIT 1'
@@ -146,6 +153,30 @@ if ($idempotencyKey !== null) {
         $idemStmt->execute([':ikey' => $idempotencyKey]);
         $existingOrder = $idemStmt->fetch();
         if ($existingOrder) {
+            if (($existingOrder['payment_method'] ?? '') === 'PayMongo' && ($existingOrder['order_status'] ?? '') === 'pending_payment') {
+                $existingSid = trim((string)($existingOrder['paymongo_session_id'] ?? ''));
+                $replayCheckoutUrl = '';
+                if ($existingSid !== '' && lt_paymongo_is_enabled()) {
+                    $pmLookup = lt_paymongo_request('GET', 'checkout_sessions/' . rawurlencode($existingSid));
+                    if ($pmLookup['ok'] && is_array($pmLookup['data'])) {
+                        $replayCheckoutUrl = (string)($pmLookup['data']['data']['attributes']['checkout_url'] ?? '');
+                    }
+                }
+                if ($replayCheckoutUrl !== '') {
+                    respond(200, [
+                        'success'               => true,
+                        'idempotent_replay'     => true,
+                        'tracking_id'           => (string)$existingOrder['tracking_id'],
+                        'order_status'          => 'pending_payment',
+                        'payment_method'        => 'PayMongo',
+                        'paymongo_checkout_url' => $replayCheckoutUrl,
+                    ]);
+                }
+                respond(409, [
+                    'success' => false,
+                    'message' => 'Your PayMongo checkout is already being prepared. Please wait a moment or refresh and try again.',
+                ]);
+            }
             $exDecoded = json_decode((string)($existingOrder['items_json'] ?? ''), true);
             respond(200, [
                 'success'                  => true,
@@ -209,15 +240,53 @@ if ($deliveryAddress === '' || mb_strlen($deliveryAddress) < 10) {
     $errors['delivery_address'] = 'Complete delivery address is required.';
 }
 
-if (!in_array($paymentMethod, ['COD', 'GCash', 'Online Payment'], true)) {
-    $errors['payment_method'] = 'Payment method must be "COD" or "Online Payment".';
+if (!in_array($paymentMethod, ['COD', 'GCash', 'Online Payment', 'PayMongo'], true)) {
+    $errors['payment_method'] = 'Payment method must be "COD", "Online Payment", or "PayMongo".';
 }
 
-if ($paymentMethod === 'GCash' || $paymentMethod === 'Online Payment') {
+$receiptUpload = null;
+if ($paymentMethod === 'PayMongo') {
+    if (!lt_paymongo_is_enabled()) {
+        $errors['payment_method'] = 'PayMongo instant checkout is currently unavailable. Please choose Online Payment (QR) or Cash on Delivery.';
+    }
+    $gcashReference = '';
+} elseif ($paymentMethod === 'GCash' || $paymentMethod === 'Online Payment') {
     if ($gcashReference === '') {
         $errors['gcash_reference'] = 'Payment reference number is required for online payments.';
     } elseif (!preg_match('/^[A-Za-z0-9-]{6,30}$/', $gcashReference)) {
         $errors['gcash_reference'] = 'Payment reference number must be 6 to 30 letters or numbers.';
+    }
+
+    // Require payment receipt screenshot alongside reference number
+    $fileInfo = $_FILES['payment_receipt'] ?? null;
+    if (!is_array($fileInfo) || (int)($fileInfo['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+        $errors['payment_receipt'] = 'Please upload your payment receipt screenshot along with the reference number.';
+    } elseif ((int)($fileInfo['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+        $errors['payment_receipt'] = 'Could not upload receipt screenshot. Please try a JPG, PNG, or WebP image under 5 MB.';
+    } elseif ((int)($fileInfo['size'] ?? 0) > 5 * 1024 * 1024) {
+        $errors['payment_receipt'] = 'Receipt screenshot must be 5 MB or smaller.';
+    } else {
+        $tmpPath = (string)($fileInfo['tmp_name'] ?? '');
+        if ($tmpPath === '' || !is_uploaded_file($tmpPath)) {
+            $errors['payment_receipt'] = 'Invalid receipt upload. Please select the screenshot again.';
+        } else {
+            $finfo = new finfo(FILEINFO_MIME_TYPE);
+            $mime  = (string)$finfo->file($tmpPath);
+            $allowedMimes = [
+                'image/jpeg' => 'jpg',
+                'image/png'  => 'png',
+                'image/webp' => 'webp',
+            ];
+            $imgDims = @getimagesize($tmpPath);
+            if (!isset($allowedMimes[$mime]) || !is_array($imgDims)) {
+                $errors['payment_receipt'] = 'Receipt must be a valid JPG, PNG, or WebP image.';
+            } else {
+                $receiptUpload = [
+                    'tmp_name' => $tmpPath,
+                    'ext'      => $allowedMimes[$mime],
+                ];
+            }
+        }
     }
 } else {
     $gcashReference = '';
@@ -327,7 +396,13 @@ if (!isset($errors['total_amount']) && !isset($errors['items_json']) && !isset($
 if (!empty($errors)) {
     respond(422, [
         'success' => false,
-        'message' => $errors['voucher_code'] ?? $errors['shipping_voucher_code'] ?? $errors['items_json'] ?? 'Please correct the highlighted fields.',
+        'message' => $errors['voucher_code']
+            ?? $errors['shipping_voucher_code']
+            ?? $errors['items_json']
+            ?? $errors['payment_receipt']
+            ?? $errors['gcash_reference']
+            ?? $errors['payment_method']
+            ?? 'Please correct the highlighted fields.',
         'errors'  => $errors,
     ]);
 }
@@ -345,15 +420,46 @@ $itemsJson = json_encode([
     'shipping_discount_amount' => $shippingDiscountAmount,
 ], JSON_UNESCAPED_UNICODE);
 
-$initialStatus = ($paymentMethod === 'COD') ? 'confirmed' : 'pending_verification';
+$initialStatus = match ($paymentMethod) {
+    'COD'      => 'confirmed',
+    'PayMongo' => 'pending_payment',
+    default    => 'pending_verification',
+};
+
+// Save receipt screenshot securely outside public web paths (storage/receipts/)
+$savedReceiptFile = null;
+$savedReceiptPath = null;
+if ($receiptUpload !== null) {
+    $receiptDir = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'receipts';
+    if (!is_dir($receiptDir) && !@mkdir($receiptDir, 0750, true) && !is_dir($receiptDir)) {
+        respond(500, [
+            'success' => false,
+            'message' => 'Unable to prepare receipt storage right now. Please try again.',
+        ]);
+    }
+    $savedReceiptFile = 'rcpt_' . date('Ymd_His') . '_' . bin2hex(random_bytes(8)) . '.' . $receiptUpload['ext'];
+    $savedReceiptPath = $receiptDir . DIRECTORY_SEPARATOR . $savedReceiptFile;
+    if (!@move_uploaded_file($receiptUpload['tmp_name'], $savedReceiptPath)) {
+        respond(500, [
+            'success' => false,
+            'message' => 'Could not save your receipt screenshot. Please try again.',
+        ]);
+    }
+}
+
+$cleanupReceipt = static function () use (&$savedReceiptPath): void {
+    if ($savedReceiptPath !== null && is_file($savedReceiptPath)) {
+        @unlink($savedReceiptPath);
+    }
+};
 
 $sql = 'INSERT INTO orders
           (tracking_id, customer_name, customer_email, mobile_number, delivery_address, order_notes,
-           items_json, total_amount, payment_method, gcash_reference, order_status,
+           items_json, total_amount, payment_method, gcash_reference, payment_receipt, order_status,
            voucher_code, discount_amount, shipping_voucher_code, shipping_discount_amount, idempotency_key)
         VALUES
           (:tracking_id, :customer_name, :customer_email, :mobile_number, :delivery_address, :order_notes,
-           :items_json, :total_amount, :payment_method, :gcash_reference, :order_status,
+           :items_json, :total_amount, :payment_method, :gcash_reference, :payment_receipt, :order_status,
            :voucher_code, :discount_amount, :shipping_voucher_code, :shipping_discount_amount, :idempotency_key)';
 
 $stmt       = $pdo->prepare($sql);
@@ -380,6 +486,7 @@ try {
         $dupRefStmt->execute([':ref' => $gcashReference]);
         if ($dupRefStmt->fetch()) {
             $pdo->rollBack();
+            $cleanupReceipt();
             respond(422, [
                 'success' => false,
                 'message' => 'This payment reference number has already been used on another order.',
@@ -415,6 +522,7 @@ try {
         );
         if (!$reEval['valid']) {
             $pdo->rollBack();
+            $cleanupReceipt();
             respond(422, [
                 'success' => false,
                 'message' => (string)$reEval['message'],
@@ -442,6 +550,7 @@ try {
         foreach ($sizeQtyMap as $sz => $q) {
             if (($variants[$sz]['stock'] ?? 0) < $q) {
                 $pdo->rollBack();
+                $cleanupReceipt();
                 $left = (int)($variants[$sz]['stock'] ?? 0);
                 respond(422, [
                     'success' => false,
@@ -481,6 +590,7 @@ try {
                 ':total_amount'             => number_format($serverTotal, 2, '.', ''),
                 ':payment_method'           => $paymentMethod,
                 ':gcash_reference'          => $gcashReference !== '' ? $gcashReference : null,
+                ':payment_receipt'          => $savedReceiptFile,
                 ':order_status'             => $initialStatus,
                 ':voucher_code'             => $appliedVoucher ? $voucherCode : null,
                 ':discount_amount'          => number_format($discountAmount, 2, '.', ''),
@@ -494,6 +604,7 @@ try {
                 // If duplicate idempotency_key (concurrent double-submit), roll back and return the existing order
                 if ($idempotencyKey !== null && stripos($e->getMessage(), 'uq_orders_idempotency') !== false) {
                     $pdo->rollBack();
+                    $cleanupReceipt();
                     $replay = $pdo->prepare(
                         'SELECT tracking_id, order_status, items_json, total_amount, voucher_code, discount_amount,
                                 shipping_voucher_code, shipping_discount_amount, created_at
@@ -554,10 +665,83 @@ try {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
+    $cleanupReceipt();
     lt_log_exception($e, 'Order insert/stock update failed');
     respond(500, [
         'success' => false,
         'message' => 'We could not save your order right now. Please try again.',
+    ]);
+}
+
+// If PayMongo was selected, create a hosted Checkout Session and return its redirect URL
+if ($paymentMethod === 'PayMongo') {
+    $pmRes = lt_paymongo_create_checkout_session([
+        'tracking_id'    => $trackingId,
+        'customer_name'  => $customerName,
+        'customer_email' => $customerEmail,
+        'mobile_number'  => $normalizedMobile,
+        'total_amount'   => $serverTotal,
+        'items'          => $cleanItems,
+    ]);
+
+    if (!$pmRes['ok']) {
+        // Restore stock & voucher usage and remove the failed pending order so no inventory is held
+        try {
+            $pdo->beginTransaction();
+            foreach ($deductBySku as $sku => $sizeQtyMap) {
+                $lockProd->execute([':sku' => $sku]);
+                $pRow = $lockProd->fetch();
+                if ($pRow) {
+                    $vars = normalize_product_variants($pRow['variants_json'] ?? null, (float)$pRow['price']);
+                    foreach ($sizeQtyMap as $sz => $q) {
+                        $vars[$sz]['stock'] = (int)($vars[$sz]['stock'] ?? 0) + $q;
+                    }
+                    $updateProd->execute([':variants' => json_encode($vars), ':id' => (int)$pRow['id']]);
+                }
+            }
+            $restV = $pdo->prepare('UPDATE vouchers SET used_count = GREATEST(0, used_count - 1) WHERE code = :code');
+            if ($appliedVoucher !== null) {
+                $restV->execute([':code' => $voucherCode]);
+            }
+            if ($appliedShippingVoucher !== null) {
+                $restV->execute([':code' => $shippingVoucherCode]);
+            }
+            $pdo->prepare('DELETE FROM orders WHERE tracking_id = :tid AND order_status = "pending_payment"')
+                ->execute([':tid' => $trackingId]);
+            $pdo->commit();
+        } catch (Throwable $rbEx) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            lt_log_exception($rbEx, 'Failed to roll back PayMongo order after session error');
+        }
+
+        respond(502, [
+            'success' => false,
+            'message' => 'Could not start PayMongo checkout: ' . $pmRes['error'],
+        ]);
+    }
+
+    $pdo->prepare('UPDATE orders SET paymongo_session_id = :sid WHERE tracking_id = :tid')
+        ->execute([':sid' => $pmRes['session_id'], ':tid' => $trackingId]);
+
+    respond(201, [
+        'success'                  => true,
+        'tracking_id'              => $trackingId,
+        'order_status'             => 'pending_payment',
+        'payment_method'           => 'PayMongo',
+        'paymongo_checkout_url'    => $pmRes['checkout_url'],
+        'subtotal'                 => $subtotal,
+        'shipping'                 => $shipping,
+        'voucher_code'             => $appliedVoucher ? $voucherCode : null,
+        'voucher_label'            => $appliedVoucher ? $voucherLabel : null,
+        'discount_amount'          => $discountAmount,
+        'shipping_voucher_code'    => $appliedShippingVoucher ? $shippingVoucherCode : null,
+        'shipping_voucher_label'   => $appliedShippingVoucher ? $shippingVoucherLabel : null,
+        'shipping_discount_amount' => $shippingDiscountAmount,
+        'total_amount'             => $serverTotal,
+        'email_sent'               => false,
+        'created_at'               => date('c'),
     ]);
 }
 

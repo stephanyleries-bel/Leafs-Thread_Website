@@ -147,7 +147,7 @@ function get_db(bool $jsonErrors = true): PDO
  * on every subsequent request via a single fast primary-key lookup in store_settings.
  */
 if (!defined('LT_SCHEMA_VERSION')) {
-    define('LT_SCHEMA_VERSION', '2026-12-06-signup-otp-v1');
+    define('LT_SCHEMA_VERSION', '2026-12-06-receipt-paymongo-v1');
 }
 
 /**
@@ -235,6 +235,15 @@ function ensure_portal_tables(PDO $pdo): void
         }
         if (!$pdo->query("SHOW INDEX FROM orders WHERE Key_name = 'idx_orders_gcash_ref'")->fetch()) {
             $pdo->exec('ALTER TABLE orders ADD KEY idx_orders_gcash_ref (gcash_reference)');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'payment_receipt'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN payment_receipt VARCHAR(255) NULL AFTER gcash_reference');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'paymongo_session_id'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN paymongo_session_id VARCHAR(80) NULL AFTER payment_receipt, ADD KEY idx_orders_paymongo_sess (paymongo_session_id)');
+        }
+        if (!$pdo->query("SHOW COLUMNS FROM orders LIKE 'paymongo_payment_id'")->fetch()) {
+            $pdo->exec('ALTER TABLE orders ADD COLUMN paymongo_payment_id VARCHAR(80) NULL AFTER paymongo_session_id');
         }
     }
 
@@ -1210,7 +1219,7 @@ function expire_stale_pending_orders(PDO $pdo, ?int $expiryHours = null): int
 
         $selStale = $pdo->prepare(
             'SELECT id FROM orders
-             WHERE order_status = "pending_verification"
+             WHERE order_status IN ("pending_verification", "pending_payment")
                AND created_at < DATE_SUB(NOW(), INTERVAL :hrs HOUR)
              ORDER BY id ASC
              LIMIT 25'
@@ -1241,7 +1250,7 @@ function expire_stale_pending_orders(PDO $pdo, ?int $expiryHours = null): int
                 $pdo->beginTransaction();
                 $lockOrd->execute([':id' => $oid]);
                 $ordRow = $lockOrd->fetch();
-                if (!$ordRow || (string)($ordRow['order_status'] ?? '') !== 'pending_verification') {
+                if (!$ordRow || !in_array((string)($ordRow['order_status'] ?? ''), ['pending_verification', 'pending_payment'], true)) {
                     $pdo->rollBack();
                     continue;
                 }

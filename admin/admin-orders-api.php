@@ -156,6 +156,7 @@ try {
 
             $validTransitions = [
                 'pending_verification' => ['confirmed', 'rejected'],
+                'pending_payment'      => ['confirmed', 'rejected'],
                 'confirmed'            => ['shipped', 'rejected'],
                 'shipped'              => ['delivered', 'rejected'],
             ];
@@ -493,7 +494,7 @@ try {
 
     $listStmt = $pdo->prepare(
         "SELECT id, tracking_id, customer_name, customer_email, mobile_number, delivery_address,
-                items_json, total_amount, payment_method, gcash_reference,
+                items_json, total_amount, payment_method, gcash_reference, payment_receipt,
                 order_status, status_note, voucher_code, discount_amount,
                 shipping_voucher_code, shipping_discount_amount, created_at, archived_at
          FROM orders
@@ -547,6 +548,8 @@ try {
             'items'                    => $items,
             'payment_method'           => (string)$o['payment_method'],
             'gcash_reference'          => (string)($o['gcash_reference'] ?? ''),
+            'has_receipt'              => !empty($o['payment_receipt']),
+            'receipt_url'              => !empty($o['payment_receipt']) ? ('view-receipt.php?order_id=' . (int)$o['id']) : '',
             'total_amount'             => (float)$o['total_amount'],
             'order_status'             => $ordStatus,
             'status_note'              => (string)($o['status_note'] ?? ''),

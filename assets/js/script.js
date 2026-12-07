@@ -287,9 +287,19 @@
     forgetSavedDetailsBtn: $("#forgetSavedDetailsBtn"),
     rememberCheckoutDetails: $("#rememberCheckoutDetails"),
     codNote: $("#codNote"),
+    paymongoOptionWrap: $("#paymongoOptionWrap"),
+    paymongoNote: $("#paymongoNote"),
     gcashBox: $("#gcashBox"),
     gcashAmount: $("#gcashAmount"),
     gcashRef: $("#gcashRef"),
+    paymentReceipt: $("#paymentReceipt"),
+    receiptDropzone: $("#receiptDropzone"),
+    receiptFileLabel: $("#receiptFileLabel"),
+    receiptPreviewCard: $("#receiptPreviewCard"),
+    receiptPreviewImg: $("#receiptPreviewImg"),
+    receiptPreviewName: $("#receiptPreviewName"),
+    receiptPreviewSize: $("#receiptPreviewSize"),
+    removeReceiptBtn: $("#removeReceiptBtn"),
     qrCode: $("#qrCode"),
     summaryItems: $("#summaryItems"),
     summarySubtotal: $("#summarySubtotal"),
@@ -958,12 +968,68 @@
     return checked ? checked.value : "cod";
   }
 
+  let receiptPreviewObjectUrl = "";
+
+  function clearReceiptUpload() {
+    if (el.paymentReceipt) el.paymentReceipt.value = "";
+    if (receiptPreviewObjectUrl) {
+      URL.revokeObjectURL(receiptPreviewObjectUrl);
+      receiptPreviewObjectUrl = "";
+    }
+    if (el.receiptPreviewImg) el.receiptPreviewImg.removeAttribute("src");
+    if (el.receiptPreviewCard) el.receiptPreviewCard.hidden = true;
+    if (el.receiptDropzone) el.receiptDropzone.hidden = false;
+    if (el.receiptFileLabel) el.receiptFileLabel.textContent = "Tap to upload payment receipt screenshot";
+    clearError("paymentReceipt");
+  }
+
+  function handleReceiptFileChange() {
+    if (!el.paymentReceipt) return;
+    const file = el.paymentReceipt.files && el.paymentReceipt.files[0];
+    if (!file) {
+      clearReceiptUpload();
+      return;
+    }
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+    if (!allowedTypes.includes(file.type)) {
+      clearReceiptUpload();
+      setError("paymentReceipt", "Receipt must be a JPG, PNG, or WebP image.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      clearReceiptUpload();
+      setError("paymentReceipt", "Receipt screenshot must be 5 MB or smaller.");
+      return;
+    }
+    if (receiptPreviewObjectUrl) URL.revokeObjectURL(receiptPreviewObjectUrl);
+    receiptPreviewObjectUrl = URL.createObjectURL(file);
+    if (el.receiptPreviewImg) el.receiptPreviewImg.src = receiptPreviewObjectUrl;
+    if (el.receiptPreviewName) el.receiptPreviewName.textContent = file.name;
+    if (el.receiptPreviewSize) {
+      const kb = Math.max(1, Math.round(file.size / 1024));
+      el.receiptPreviewSize.textContent = kb >= 1024 ? (file.size / (1024 * 1024)).toFixed(2) + " MB" : kb + " KB";
+    }
+    if (el.receiptDropzone) el.receiptDropzone.hidden = true;
+    if (el.receiptPreviewCard) el.receiptPreviewCard.hidden = false;
+    clearError("paymentReceipt");
+  }
+
   function updatePaymentUI() {
-    const isGcash = selectedPayment() === "gcash";
+    const method = selectedPayment();
+    const isGcash = method === "gcash";
+    const isPaymongo = method === "paymongo";
     el.gcashBox.hidden = !isGcash;
-    el.codNote.hidden = isGcash;
+    el.codNote.hidden = isGcash || isPaymongo;
+    if (el.paymongoNote) el.paymongoNote.hidden = !isPaymongo;
     el.gcashRef.required = isGcash;
-    if (!isGcash) clearError("gcashRef");
+    if (el.paymentReceipt) el.paymentReceipt.required = isGcash;
+    if (!isGcash) {
+      clearError("gcashRef");
+      clearError("paymentReceipt");
+    }
+    if (el.placeOrderButton && !el.placeOrderButton.disabled) {
+      el.placeOrderButton.textContent = isPaymongo ? "Proceed to PayMongo" : "Place Order";
+    }
   }
 
   /* ---------- QR Code (decorative fallback if no real QR image exists) ---------- */
@@ -1639,6 +1705,17 @@
         if (!/^[A-Za-z0-9-]{6,30}$/.test(value.replace(/\s/g, "")))
           return setError(field, "Enter your payment reference number (6–30 letters or numbers)."), false;
         break;
+      case "paymentReceipt": {
+        if (selectedPayment() !== "gcash") break;
+        const file = el.paymentReceipt && el.paymentReceipt.files && el.paymentReceipt.files[0];
+        if (!file)
+          return setError(field, "Please upload your payment receipt screenshot along with the reference number."), false;
+        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type))
+          return setError(field, "Receipt must be a JPG, PNG, or WebP image."), false;
+        if (file.size > 5 * 1024 * 1024)
+          return setError(field, "Receipt screenshot must be 5 MB or smaller."), false;
+        break;
+      }
     }
     clearError(field);
     return true;
@@ -1649,7 +1726,7 @@
     const addressFields = isPhDropdownMode()
       ? ["addrCountry", "addrRegion", "addrProvince", "addrCity", "addrBarangay", "addrStreet", "addrPostal"]
       : ["addrCountry", "addrIntlRegion", "addrIntlCity", "addrStreet", "addrPostal"];
-    const fields = ["fullName", "email", "mobile"].concat(addressFields, ["gcashRef"]);
+    const fields = ["fullName", "email", "mobile"].concat(addressFields, ["gcashRef", "paymentReceipt"]);
     let firstInvalid = null;
     fields.forEach((f) => {
       if (!validateField(f) && !firstInvalid) firstInvalid = f;
@@ -1677,11 +1754,15 @@
     mobile_number: "mobile",
     delivery_address: "addrStreet",
     gcash_reference: "gcashRef",
+    payment_receipt: "paymentReceipt",
   };
 
   function setPlacingState(isPlacing) {
     el.placeOrderButton.disabled = isPlacing;
-    el.placeOrderButton.textContent = isPlacing ? "Placing Order…" : "Place Order";
+    const isPaymongo = selectedPayment() === "paymongo";
+    el.placeOrderButton.textContent = isPlacing
+      ? (isPaymongo ? "Opening PayMongo…" : "Placing Order…")
+      : (isPaymongo ? "Proceed to PayMongo" : "Place Order");
   }
 
   async function placeOrder(e) {
@@ -1705,17 +1786,25 @@
     const data = new FormData(el.form);
     const totals = getTotals();
     const payment = selectedPayment();
+    const isPaymongo = payment === "paymongo";
     const ok = await window.ltConfirm({
-      title: "Confirm Your Order",
-      message:
-        "Place this order for " +
-        peso(totals.total) +
-        "?\nPlease make sure your delivery address and payment details are correct.",
-      confirmText: "Yes, Place Order",
+      title: isPaymongo ? "Proceed to PayMongo Checkout" : "Confirm Your Order",
+      message: isPaymongo
+        ? "Continue to PayMongo Secure Checkout for " +
+          peso(totals.total) +
+          "?\nOnce your payment succeeds, you will be redirected back here automatically."
+        : "Place this order for " +
+          peso(totals.total) +
+          "?\nPlease make sure your delivery address and payment details are correct.",
+      confirmText: isPaymongo ? "Continue to PayMongo" : "Yes, Place Order",
     });
     if (!ok) return;
     const gcashRef = String(data.get("gcashRef") || "").replace(/\s/g, "");
+    const receiptFile = el.paymentReceipt && el.paymentReceipt.files ? el.paymentReceipt.files[0] : null;
     const items = cart.map((i) => ({ id: i.id, size: i.size, qty: i.qty }));
+
+    const paymentMethodLabel =
+      payment === "paymongo" ? "PayMongo" : payment === "gcash" ? "Online Payment" : "COD";
 
     const payload = {
       customer_name: String(data.get("fullName") || "").trim(),
@@ -1726,7 +1815,7 @@
       order_notes: String(data.get("notes") || "").trim(),
       items_json: items,
       total_amount: totals.total,
-      payment_method: payment === "gcash" ? "Online Payment" : "COD",
+      payment_method: paymentMethodLabel,
       gcash_reference: payment === "gcash" ? gcashRef : "",
       voucher_code: appliedItemVoucher ? appliedItemVoucher.code : "",
       shipping_voucher_code: appliedShippingVoucher ? appliedShippingVoucher.code : "",
@@ -1740,6 +1829,7 @@
       total: payload.total_amount,
       payment: payload.payment_method,
       ref: payload.gcash_reference,
+      receipt: receiptFile ? receiptFile.name + ":" + receiptFile.size : "",
       v1: payload.voucher_code,
       v2: payload.shipping_voucher_code,
     });
@@ -1752,14 +1842,30 @@
     setPlacingState(true);
 
     try {
-      const response = await fetch(ORDER_ENDPOINT, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify(payload),
-      });
+      let fetchOpts;
+      if (payment === "gcash" && receiptFile) {
+        const fd = new FormData();
+        Object.keys(payload).forEach((k) => {
+          fd.append(k, k === "items_json" ? JSON.stringify(payload[k]) : String(payload[k] ?? ""));
+        });
+        fd.append("payment_receipt", receiptFile);
+        fetchOpts = {
+          method: "POST",
+          headers: { Accept: "application/json" },
+          body: fd,
+        };
+      } else {
+        fetchOpts = {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify(payload),
+        };
+      }
+
+      const response = await fetch(ORDER_ENDPOINT, fetchOpts);
 
       let result;
       try {
@@ -1782,9 +1888,20 @@
             if (SERVER_FIELD_MAP[key]) setError(SERVER_FIELD_MAP[key], result.errors[key]);
           });
           const firstKey = Object.keys(result.errors).find((k) => SERVER_FIELD_MAP[k]);
-          if (firstKey) $("#" + SERVER_FIELD_MAP[firstKey]).focus();
+          if (firstKey && $("#" + SERVER_FIELD_MAP[firstKey])) $("#" + SERVER_FIELD_MAP[firstKey]).focus();
         }
         throw new Error((result && result.message) || "Unable to place your order. Please try again.");
+      }
+
+      // PayMongo redirect flow: save form prefs if requested, then send customer to PayMongo Checkout
+      if (result.paymongo_checkout_url) {
+        if (el.rememberCheckoutDetails && el.rememberCheckoutDetails.checked) {
+          saveCheckoutDetailsFromForm();
+        }
+        pendingIdempotencyKey = "";
+        pendingIdempotencyFingerprint = "";
+        window.location.href = result.paymongo_checkout_url;
+        return;
       }
 
       const order = {
@@ -1848,6 +1965,7 @@
       renderVoucherUI("item");
       renderVoucherUI("shipping");
       el.form.reset();
+      clearReceiptUpload();
       resetAddressSelector();
       updatePaymentUI();
       await Promise.all([loadProductsFromServer(), loadPublicVouchers()]);
@@ -2246,6 +2364,13 @@
     el.gcashRef.addEventListener("input", () => {
       el.gcashRef.value = el.gcashRef.value.replace(/[^A-Za-z0-9-]/g, "").slice(0, 30);
     });
+
+    if (el.paymentReceipt) {
+      el.paymentReceipt.addEventListener("change", handleReceiptFileChange);
+    }
+    if (el.removeReceiptBtn) {
+      el.removeReceiptBtn.addEventListener("click", clearReceiptUpload);
+    }
 
     const copyBtn = $("#copyGcashNumber");
     if (copyBtn) {
@@ -3192,6 +3317,9 @@
       if (data.free_shipping_min != null && !Number.isNaN(Number(data.free_shipping_min))) {
         shippingConfig.freeMin = Math.max(0, Number(data.free_shipping_min));
       }
+      if (el.paymongoOptionWrap) {
+        el.paymongoOptionWrap.hidden = !Boolean(data.paymongo_enabled);
+      }
     } catch (e) {
       /* keep fallback display if offline */
     } finally {
@@ -3216,6 +3344,98 @@
     }
   }
 
+  async function handlePayMongoReturn(pmStatus, trackingId, sig) {
+    const endpoint =
+      "../api/paymongo_verify.php?tracking_id=" +
+      encodeURIComponent(trackingId) +
+      "&sig=" +
+      encodeURIComponent(sig || "") +
+      (pmStatus === "cancelled" ? "&action=cancel" : "");
+
+    if (pmStatus === "cancelled") {
+      try {
+        await fetch(endpoint, { headers: { Accept: "application/json" } });
+      } catch (e) {
+        /* ignore */
+      }
+      showToast("PayMongo payment was cancelled. Your cart is still saved if you'd like to try again.");
+      return;
+    }
+
+    showToast("Verifying your PayMongo payment…");
+    try {
+      const res = await fetch(endpoint, { headers: { Accept: "application/json" } });
+      const data = await res.json();
+      if (!res.ok || !data || data.success !== true) {
+        showToast((data && data.message) || "Could not verify PayMongo payment right now.");
+        return;
+      }
+
+      if (!data.paid) {
+        showToast(data.message || "Payment is still processing. Please check Track Order in a moment.");
+        return;
+      }
+
+      const itemsList = Array.isArray(data.items)
+        ? data.items.map((it) => ({
+            id: String(it.id || ""),
+            name: String(it.name || it.id || "Item"),
+            size: String(it.size || ""),
+            qty: Number(it.qty) || 1,
+            unitPrice: Number(it.unit_price) || 0,
+            lineTotal: Number(it.line_total) || 0,
+          }))
+        : [];
+
+      const order = {
+        id: "#" + data.tracking_id,
+        trackingCode: String(data.tracking_id),
+        name: String(data.customer_name || "Customer"),
+        email: String(data.customer_email || ""),
+        mobile: "",
+        address: String(data.delivery_address || ""),
+        notes: "",
+        payment:
+          "PayMongo Instant Payment" +
+          (data.gcash_reference ? " (Ref. " + data.gcash_reference + ")" : ""),
+        items: itemsList,
+        voucherCode: data.voucher_code || null,
+        voucherLabel: data.voucher_label || null,
+        shippingVoucherCode: data.shipping_voucher_code || null,
+        shippingVoucherLabel: data.shipping_voucher_label || null,
+        totals: {
+          subtotal: Number(data.subtotal) || 0,
+          shipping: Number(data.shipping) || 0,
+          discount: Number(data.discount_amount) || 0,
+          shippingDiscount: Number(data.shipping_discount_amount) || 0,
+          total: Number(data.total_amount) || 0,
+        },
+        date: new Date(data.created_at || Date.now()).toLocaleString("en-PH", {
+          dateStyle: "medium",
+          timeStyle: "short",
+        }),
+        emailSent: Boolean(data.email_sent),
+      };
+
+      lastConfirmedOrder = order;
+      cart = [];
+      appliedItemVoucher = null;
+      appliedShippingVoucher = null;
+      saveCart();
+      renderCart();
+
+      el.modal.hidden = false;
+      setPageScrollLock(true);
+      showConfirmation(order);
+      showToast("Payment verified! Thank you for your order.");
+
+      await Promise.all([loadProductsFromServer(), loadPublicVouchers()]);
+      renderProducts();
+    } catch (err) {
+      showToast("Could not verify PayMongo payment. Please check Track Order with #" + trackingId + ".");
+    }
+  }
+
   /* ---------- Init ---------- */
   async function init() {
     el.year.textContent = new Date().getFullYear();
@@ -3227,6 +3447,22 @@
     bindEvents();
     setupScrollSpy();
     setupHeroReel();
+
+    // Handle PayMongo automatic return (?paymongo_status=success|cancelled&tracking_id=LT-...)
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const pmStatus = (params.get("paymongo_status") || "").trim().toLowerCase();
+      const pmTrack = (params.get("tracking_id") || "").trim().replace(/^#/, "").toUpperCase();
+      const pmSig = (params.get("sig") || "").trim();
+      if ((pmStatus === "success" || pmStatus === "cancelled") && /^LT-[A-Z0-9]{4,12}$/.test(pmTrack) && pmSig) {
+        if (window.history && typeof window.history.replaceState === "function") {
+          window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+        }
+        await handlePayMongoReturn(pmStatus, pmTrack, pmSig);
+      }
+    } catch (e) {
+      /* ignore PayMongo return handling errors */
+    }
 
     // Auto-open Order Tracker (and jump to Rate Your Products when ?rate=1) from status emails
     try {

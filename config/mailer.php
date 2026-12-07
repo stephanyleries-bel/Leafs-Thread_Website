@@ -349,8 +349,10 @@ function lt_send_order_confirmation_email(array $order): array
         ? 'Pending Payment Verification'
         : 'Order Confirmed';
     $statusNoteHtml = $orderStatus === 'pending_verification'
-        ? 'We received your GCash payment reference and our team will verify it shortly. You will receive another email once confirmed.'
-        : 'Your Cash on Delivery order is confirmed and being prepared for dispatch.';
+        ? 'We received your online payment reference and receipt screenshot. Our team will verify it shortly, and you will receive another email once confirmed.'
+        : ($paymentMethod === 'PayMongo'
+            ? 'Your PayMongo online payment has been verified automatically! Your order is confirmed and being prepared for dispatch.'
+            : 'Your Cash on Delivery order is confirmed and being prepared for dispatch.');
 
     $itemRowsHtml = '';
     $itemLinesTxt = [];
@@ -387,10 +389,14 @@ function lt_send_order_confirmation_email(array $order): array
     }
     $totalsHtml .= '<tr><td colspan="2" style="padding:10px 8px 4px;font-size:15px;font-weight:700;color:#1E1E1E;text-align:right;border-top:2px solid #EADEC9;">Total</td><td style="padding:10px 8px 4px;font-size:15px;font-weight:700;color:#4B5320;text-align:right;border-top:2px solid #EADEC9;white-space:nowrap;">' . lt_mail_esc(lt_mail_peso($totalAmount)) . '</td></tr>';
 
-    $isOnlinePay = ($paymentMethod === 'GCash' || $paymentMethod === 'Online Payment');
-    $paymentDisplay = $isOnlinePay
-        ? ($paymentMethod === 'GCash' ? 'GCash' : 'Online Payment (InstaPay / QR Ph)') . ($gcashRef !== '' ? ' (Ref: ' . $gcashRef . ')' : '')
-        : 'Cash on Delivery (COD)';
+    $isOnlinePay = ($paymentMethod === 'GCash' || $paymentMethod === 'Online Payment' || $paymentMethod === 'PayMongo');
+    if ($paymentMethod === 'PayMongo') {
+        $paymentDisplay = 'PayMongo (Instant Online Payment)' . ($gcashRef !== '' ? ' (Ref: ' . $gcashRef . ')' : '');
+    } elseif ($isOnlinePay) {
+        $paymentDisplay = ($paymentMethod === 'GCash' ? 'GCash' : 'Online Payment (InstaPay / QR Ph)') . ($gcashRef !== '' ? ' (Ref: ' . $gcashRef . ')' : '');
+    } else {
+        $paymentDisplay = 'Cash on Delivery (COD)';
+    }
 
     $bodyHtml = '<p style="margin:0 0 14px 0;">Hi ' . lt_mail_esc($customerName) . ',</p>'
         . '<p style="margin:0 0 18px 0;">Thank you for supporting sustainable fashion with Leafs &amp; Thread! ' . lt_mail_esc($statusNoteHtml) . '</p>'

@@ -4,6 +4,9 @@
 # System log files (Laravel-style daily/single logs)
 storage/logs/*.log
 
+# Customer uploaded payment receipt screenshots (private)
+storage/receipts/
+
 # OS & editor files
 .DS_Store
 Thumbs.db

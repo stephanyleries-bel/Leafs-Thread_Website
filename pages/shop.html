@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,500;1,600;1,700&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Roboto:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="../assets/css/style.css?v=20261206">
+  <link rel="stylesheet" href="../assets/css/style.css?v=20261206d">
 </head>
 <body>
 
@@ -833,7 +833,15 @@
                   <input type="radio" name="payment" value="gcash">
                   <span class="payment-box">
                     <span class="payment-title">Online Payment (InstaPay / QR Ph)</span>
-                    <span class="payment-desc">Pay via GCash, Maya, BPI, BDO, SeaBank, GoTyme, or any PH banking app.</span>
+                    <span class="payment-desc">Pay via GCash, Maya, BPI, BDO, SeaBank, GoTyme, or any PH banking app (requires reference no. &amp; receipt screenshot).</span>
+                  </span>
+                </label>
+
+                <label class="payment-option" id="paymongoOptionWrap" hidden>
+                  <input type="radio" name="payment" value="paymongo" id="paymongoRadio">
+                  <span class="payment-box">
+                    <span class="payment-title">PayMongo Instant Payment <span class="payment-badge-instant">Auto-Verified</span></span>
+                    <span class="payment-desc">Pay via GCash, Maya, QR Ph, GrabPay, or Card — automatically returns here with instant order confirmation.</span>
                   </span>
                 </label>
 
@@ -844,6 +852,14 @@
                     <path d="M6 12h.01M18 12h.01"/>
                   </svg>
                   <span>Pay in cash upon delivery to your doorstep.</span>
+                </div>
+
+                <div class="paymongo-note" id="paymongoNote" hidden>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                    <path d="M9 12l2 2 4-4"/>
+                  </svg>
+                  <span>You will be redirected to <strong>PayMongo Secure Checkout</strong> (GCash, Maya, QR Ph, GrabPay, or Card). Once paid, you’ll automatically return here to see your confirmed order &amp; receipt.</span>
                 </div>
 
                 <div class="gcash-box" id="gcashBox" hidden>
@@ -871,7 +887,7 @@
                       <ol class="gcash-steps">
                         <li>Open <strong>GCash, Maya, or any PH banking app</strong> and tap <strong>Scan / Pay QR</strong>.</li>
                         <li>Scan the QR code and pay the exact amount.</li>
-                        <li>Enter your <strong>Payment Reference Number</strong> below as proof of payment.</li>
+                        <li>Enter your <strong>Payment Reference Number</strong> and upload your <strong>Receipt Screenshot</strong> below for verification.</li>
                       </ol>
                     </div>
                   </div>
@@ -879,6 +895,32 @@
                     <label for="gcashRef">Payment Reference Number <span class="req">*</span></label>
                     <input type="text" id="gcashRef" name="gcashRef" placeholder="e.g. 1012345678901 or Bank/InstaPay Ref No." maxlength="30">
                     <small class="error-msg" id="gcashRefError"></small>
+                  </div>
+                  <div class="form-group receipt-upload-group">
+                    <label for="paymentReceipt">Payment Receipt Screenshot <span class="req">*</span></label>
+                    <label class="receipt-dropzone" id="receiptDropzone" for="paymentReceipt">
+                      <input type="file" id="paymentReceipt" name="paymentReceipt" accept="image/jpeg,image/png,image/webp">
+                      <span class="receipt-dropzone-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="22" height="22">
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                          <polyline points="17 8 12 3 7 8"/>
+                          <line x1="12" y1="3" x2="12" y2="15"/>
+                        </svg>
+                      </span>
+                      <span class="receipt-dropzone-copy">
+                        <strong id="receiptFileLabel">Tap to upload payment receipt screenshot</strong>
+                        <small>JPG, PNG, or WebP · Max 5 MB · Must match your reference number</small>
+                      </span>
+                    </label>
+                    <div class="receipt-preview-card" id="receiptPreviewCard" hidden>
+                      <img id="receiptPreviewImg" alt="Uploaded payment receipt preview">
+                      <div class="receipt-preview-meta">
+                        <strong id="receiptPreviewName">receipt.jpg</strong>
+                        <small id="receiptPreviewSize">0 KB</small>
+                      </div>
+                      <button type="button" class="receipt-remove-btn" id="removeReceiptBtn" aria-label="Remove receipt screenshot">&times;</button>
+                    </div>
+                    <small class="error-msg" id="paymentReceiptError"></small>
                   </div>
                 </div>
               </fieldset>

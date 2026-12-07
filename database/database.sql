@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS orders (
   total_amount      DECIMAL(10,2)  NOT NULL,
   payment_method    VARCHAR(20)    NOT NULL,
   gcash_reference   VARCHAR(40)    NULL,
+  payment_receipt   VARCHAR(255)   NULL,
+  paymongo_session_id VARCHAR(80)  NULL,
+  paymongo_payment_id VARCHAR(80)  NULL,
   order_status      VARCHAR(30)    NOT NULL DEFAULT 'pending_verification',
   status_note       VARCHAR(255)   NULL,
   voucher_code             VARCHAR(40)    NULL,
@@ -35,7 +38,8 @@ CREATE TABLE IF NOT EXISTS orders (
   UNIQUE KEY uq_tracking_id (tracking_id),
   UNIQUE KEY uq_orders_idempotency (idempotency_key),
   KEY idx_orders_archived (archived_at),
-  KEY idx_orders_gcash_ref (gcash_reference)
+  KEY idx_orders_gcash_ref (gcash_reference),
+  KEY idx_orders_paymongo_sess (paymongo_session_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS vouchers (
